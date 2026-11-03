@@ -46,7 +46,7 @@
 	},
 	"devDependencies": {
 		"@types/node": "^26.0.0",
-		"@zenfs/devel": "^0.1.0",
+		"@zenfs/devel": "^1.0.0",
 		"esbuild": "^0.28.0",
 		"eslint": "^10.1.0",
 		"prettier": "^3.3.3",
