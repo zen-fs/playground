@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/only-throw-error */
 import type { Backend, OptionsOf } from '@zenfs/core';
-import fs, { Fetch, InMemory, mounts, CopyOnWrite, Port } from '@zenfs/core';
+import fs, { CopyOnWrite, defaultContext, Fetch, InMemory, Port } from '@zenfs/core';
 import { WebAccess, WebStorage, IndexedDB } from '@zenfs/dom';
 import { Iso, Zip } from '@zenfs/archives';
 import $ from 'jquery';
@@ -48,13 +48,13 @@ export const backends = [
 			readable: {
 				placeholder: 'Readable mount',
 				parse(input: HTMLInputElement) {
-					return mounts.get(input.value);
+					return defaultContext.mounts.get(input.value);
 				},
 			},
 			writable: {
 				placeholder: 'Writable mount',
 				parse(input: HTMLInputElement) {
-					return mounts.get(input.value);
+					return defaultContext.mounts.get(input.value);
 				},
 			},
 		},
