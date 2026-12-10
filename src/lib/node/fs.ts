@@ -57,7 +57,7 @@ export function writeSync(fd: number, data: Uint8Array | string, offset: number 
 }
 
 function statsOf(stat: Stat): Stats {
-	return new Stats(pick(stat, ['dev', 'ino', 'nlink', 'mode', 'uid', 'gid', 'rdev', 'size', 'blksize', 'atimeMs', 'mtimeMs', 'ctimeMs', 'birthtimeMs']));
+	return Stats.from(pick(stat, ['dev', 'ino', 'nlink', 'mode', 'uid', 'gid', 'rdev', 'size', 'blksize', 'atimeMs', 'mtimeMs', 'ctimeMs', 'birthtimeMs']));
 }
 
 export function fstatSync(fd: number): Stats {

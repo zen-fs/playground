@@ -48,7 +48,7 @@ log.configure({
 });
 
 // we don't have to deal with initramfs, so we can just swap the root mount before running init
-umount('/');
+await umount('/');
 mount(
 	'/',
 	await resolveMountConfig({
