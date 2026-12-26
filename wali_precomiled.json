@@ -2,12 +2,6 @@
 	"ref": "b197c026966b6e0739ed7be989b46d810bae9645",
 	"programs": [
 		{
-			"name": "bash",
-			"path": "sample-apps/bash/bash.wasm",
-			"passes": ["--fpcast-emu"],
-			"sha256": "5c7bfd3e327ad534696b08d14bf0c781b50b8a6b1387b45269d819e373de283b"
-		},
-		{
 			"name": "lua",
 			"path": "sample-apps/lua/lua.wasm",
 			"sha256": "e7192d2e5afeb7a2a6d67d08de6cd692390b64619c8c822ae81c5b1016be7602"

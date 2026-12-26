@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { build, context, type BuildOptions, type PluginBuild } from 'esbuild';
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { createServer, request } from 'node:http';
@@ -43,14 +43,43 @@ const keep_handlers = '--skip-pass=remove-unused-module-elements';
 
 const cache = 'tmp/wali';
 
-/**
- * Download a program and convert it with Binaryen, which can take more than a minute.
- * @returns where the result is
- */
-async function getPrecompiledProgram({ name, path, sha256, passes = [] }: (typeof wali_precompiled.programs)[number]): Promise<string> {
+/** What is built from source, by `programs/build.sh` */
+const built_programs = [
+	// Bash calls functions through pointers of other types
+	{ name: 'bash', passes: ['--fpcast-emu'] },
+	{ name: 'coreutils', passes: [] },
+];
+
+const source_digest = digest(
+	...fs
+		.globSync('programs/**/*.{sh,patch}')
+		.sort()
+		.map(path => fs.readFileSync(path))
+);
+
+/** Where a converted program goes. The digest changes along with anything that it is made from. */
+function converted_path(name: string, passes: string[], source: string): string {
+	return join(cache, `${name}-${digest(source, binaryen.version, ...wasm_opt_arguments(passes))}.wasm`);
+}
+
+function wasm_opt_arguments(passes: string[]): string[] {
 	// Asyncify is a lot slower when the program isn't optimized before it
-	const args = [...wasm_features, keep_handlers, ...passes, '-O2', ...asyncify, '-O2'];
-	const converted = join(cache, `${name}-${digest(sha256, binaryen.version, ...args)}.wasm`);
+	return [...wasm_features, keep_handlers, ...passes, '-O2', ...asyncify, '-O2'];
+}
+
+/** Convert a program with Binaryen, which can take more than a minute */
+async function convertProgram(name: string, passes: string[], original: string, converted: string): Promise<void> {
+	console.log('converting', name);
+	const start = Date.now();
+	const unfinished = converted + '.unfinished';
+	await promisify(execFile)('node_modules/.bin/wasm-opt', [...wasm_opt_arguments(passes), original, '-o', unfinished]);
+	fs.renameSync(unfinished, converted);
+	console.log(`converted ${name} in ${Math.round((Date.now() - start) / 1000)} s (${(fs.statSync(converted).size / 1048576).toFixed(1)} MB)`);
+}
+
+/** @returns where the result is */
+async function getPrecompiledProgram({ name, path, sha256 }: (typeof wali_precompiled.programs)[number]): Promise<string> {
+	const converted = converted_path(name, [], sha256);
 	if (fs.existsSync(converted)) return converted;
 
 	const url = `https://raw.githubusercontent.com/Wasm-Thin-Kernel-Interfaces/WALI/${wali_precompiled.ref}/${path}`;
@@ -65,28 +94,60 @@ async function getPrecompiledProgram({ name, path, sha256, passes = [] }: (typeo
 
 	const original = join(cache, name + '.wasm');
 	fs.writeFileSync(original, data);
-
-	console.log('converting', name);
-	const start = Date.now();
-	const unfinished = converted + '.unfinished';
-	await promisify(execFile)('node_modules/.bin/wasm-opt', [...args, original, '-o', unfinished]);
-	fs.renameSync(unfinished, converted);
+	await convertProgram(name, [], original, converted);
 	fs.rmSync(original);
-	console.log(`converted ${name} in ${Math.round((Date.now() - start) / 1000)} s (${(fs.statSync(converted).size / 1048576).toFixed(1)} MB)`);
-
 	return converted;
 }
 
-async function getPrecompiledPrograms(into: string = 'system/bin'): Promise<void> {
+/** Build the programs that aren't in the cache yet, one after the other since they share a C library */
+async function buildPrograms(): Promise<string[]> {
+	const directory = 'tmp/programs';
+	const programs = built_programs.map(({ name, passes }) => ({ name, passes, converted: converted_path(name, passes, source_digest) }));
+	const missing = programs.filter(({ converted }) => !fs.existsSync(converted));
+
+	if (missing.length) {
+		const names = missing.map(({ name }) => name);
+		console.log('building', names.join(', '));
+		const log = fs.openSync('tmp/programs.log', 'w');
+		const { status } = spawnSync('programs/build.sh', [directory, ...names], { stdio: ['ignore', log, log] });
+		fs.closeSync(log);
+		if (status) throw new Error(`programs/build.sh failed, see tmp/programs.log:\n${fs.readFileSync('tmp/programs.log', 'utf8').slice(-2000)}`);
+	}
+
+	await Promise.all(
+		missing.map(async ({ name, passes, converted }) => {
+			const links = join(directory, name + '.links');
+			if (fs.existsSync(links)) fs.copyFileSync(links, converted + '.links');
+			await convertProgram(name, passes, join(directory, name + '.wasm'), converted);
+		})
+	);
+
+	return programs.map(({ converted }) => converted);
+}
+
+async function getPrograms(into: string = 'system/bin'): Promise<void> {
 	fs.mkdirSync(cache, { recursive: true });
+	fs.rmSync(into, { recursive: true, force: true });
 	fs.mkdirSync(into, { recursive: true });
 
-	const programs = await Promise.all(wali_precompiled.programs.map(getPrecompiledProgram));
+	const built = await buildPrograms();
+	const precompiled = await Promise.all(wali_precompiled.programs.map(getPrecompiledProgram));
 
-	for (const [i, { name }] of wali_precompiled.programs.entries()) {
-		fs.copyFileSync(programs[i], join(into, name));
-		fs.chmodSync(join(into, name), 0o755);
+	for (const [i, { name }] of [...built_programs, ...wali_precompiled.programs].entries()) {
+		const converted = [...built, ...precompiled][i];
+		const target = join(into, name);
+		fs.copyFileSync(converted, target);
+		fs.chmodSync(target, 0o755);
+
+		if (!fs.existsSync(converted + '.links')) continue;
+		for (const link of fs
+			.readFileSync(converted + '.links', 'utf8')
+			.trim()
+			.split('\n'))
+			fs.symlinkSync(name, join(into, link));
 	}
+
+	fs.symlinkSync('bash', join(into, 'sh'));
 }
 
 /**
@@ -117,12 +178,23 @@ function writeOsRelease(target: string): void {
 /** The index of the files in the system, all of which are root's no matter who built them */
 function writeIndex(): void {
 	const index = makeIndex(outdir + '/system');
-	for (const stats of Object.values(index.entries)) stats.uid = stats.gid = 0;
+
+	for (const [path, stats] of Object.entries(index.entries)) {
+		stats.uid = stats.gid = 0;
+
+		// Web servers send what a link points to, so where it points has to be in a file
+		const file = outdir + '/system' + path;
+		if (!fs.lstatSync(file).isSymbolicLink()) continue;
+		const target = fs.readlinkSync(file);
+		fs.rmSync(file);
+		fs.writeFileSync(file, target);
+	}
+
 	fs.writeFileSync(outdir + '/index.json', JSON.stringify(index));
 }
 
 if (command === 'get-wasm') {
-	await getPrecompiledPrograms();
+	await getPrograms();
 	process.exit(0);
 }
 
@@ -215,8 +287,8 @@ const config: BuildOptions = {
 					fs.chmodSync(node + '.js', 0o755);
 					fs.renameSync(node + '.js', node);
 
-					await getPrecompiledPrograms();
-					if (fs.existsSync('system')) fs.cpSync('system', 'build/system', { recursive: true });
+					await getPrograms();
+					if (fs.existsSync('system')) fs.cpSync('system', 'build/system', { recursive: true, verbatimSymlinks: true });
 
 					writeOsRelease(outdir + '/system/etc/os-release');
 

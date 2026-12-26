@@ -2,6 +2,15 @@
 
 hostname -b -F /etc/hostname
 
+chmod 755 /run
+chmod 1777 /tmp
+
+ln -s /proc/self/fd /dev/fd
+ln -s /proc/self/fd/0 /dev/stdin
+ln -s /proc/self/fd/1 /dev/stdout
+ln -s /proc/self/fd/2 /dev/stderr
+ln -s /proc/self/mounts /etc/mtab
+
 while :; do
 	login -f root
 done

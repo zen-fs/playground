@@ -1,0 +1,95 @@
+diff --git a/arch/wasm32/bits/float.h b/arch/wasm32/bits/float.h
+index 04aaae76..719c7908 100644
+--- a/arch/wasm32/bits/float.h
++++ b/arch/wasm32/bits/float.h
+@@ -1,20 +1,16 @@
+-/* X86-64 uses 80-bit long double, aarch64 uses 128-bit long double
+-* For now, long double is disabled in WALI as non-standard
+-* This is the x86-64 float bits */
+-
+ #define FLT_EVAL_METHOD 0
+ 
+-#define LDBL_TRUE_MIN 3.6451995318824746025e-4951L
+-#define LDBL_MIN     3.3621031431120935063e-4932L
+-#define LDBL_MAX     1.1897314953572317650e+4932L
+-#define LDBL_EPSILON 1.0842021724855044340e-19L
++#define LDBL_TRUE_MIN 6.47517511943802511092443895822764655e-4966L
++#define LDBL_MIN 3.36210314311209350626267781732175260e-4932L
++#define LDBL_MAX 1.18973149535723176508575932662800702e+4932L
++#define LDBL_EPSILON 1.92592994438723585305597794258492732e-34L
+ 
+-#define LDBL_MANT_DIG 64
++#define LDBL_MANT_DIG 113
+ #define LDBL_MIN_EXP (-16381)
+ #define LDBL_MAX_EXP 16384
+ 
+-#define LDBL_DIG 18
++#define LDBL_DIG 33
+ #define LDBL_MIN_10_EXP (-4931)
+ #define LDBL_MAX_10_EXP 4932
+ 
+-#define DECIMAL_DIG 21
++#define DECIMAL_DIG 36
+diff --git a/src/startup/__main_void.c b/src/startup/__main_void.c
+index 78f68142..13910291 100644
+--- a/src/startup/__main_void.c
++++ b/src/startup/__main_void.c
+@@ -1,5 +1,6 @@
+ #include <stdlib.h>
+ #include <stdio.h>
++#include <unistd.h>
+ #include "init_env.h"
+ #include "atomic.h"
+ 
+@@ -36,8 +37,15 @@ int __wali_cleanup(void) {
+ }
+ 
+ 
++/* A main that also takes the environment, which clang doesn't rename */
++__attribute__((__weak__))
++extern int __main_argc_argv_envp(int argc, char *argv[], char *envp[]) __asm__("main");
++
+ /* User Main Function with args that clang generates */
+-int __main_argc_argv(int argc, char *argv[]);
++__attribute__((__weak__))
++int __main_argc_argv(int argc, char *argv[]) {
++  return __main_argc_argv_envp(argc, argv, __environ);
++}
+ 
+ /* Main void if not defined by clang (i.e, if the argument main is used) */
+ __attribute__((__weak__, nodebug))
+diff --git a/src/thread/wasm32/clone.c b/src/thread/wasm32/clone.c
+new file mode 100644
+index 00000000..9e6d23bd
+--- /dev/null
++++ b/src/thread/wasm32/clone.c
+@@ -0,0 +1,14 @@
++#define _GNU_SOURCE
++#include <errno.h>
++#include <sched.h>
++#include "pthread_impl.h"
++#include "syscall.h"
++
++/* A child can't share memory or start on another stack, which posix_spawn doesn't rely on. */
++int __clone(int (*func)(void *), void *stack, int flags, void *arg, ...)
++{
++	if ((flags & ~0xff) != (CLONE_VM|CLONE_VFORK)) return -ENOSYS;
++	int pid = __syscall_SYS_fork();
++	if (!pid) __syscall_SYS_exit_group(func(arg));
++	return pid;
++}
+diff --git a/src/time/timer_create.c b/src/time/timer_create.c
+index 2d16f156..64b5bc8e 100644
+--- a/src/time/timer_create.c
++++ b/src/time/timer_create.c
+@@ -61,10 +61,6 @@ static void *start(void *arg)
+ 
+ int timer_create(clockid_t clk, struct sigevent *restrict evp, timer_t *restrict res)
+ {
+-  /* WALI Unsupported */
+-  errno = EINVAL;
+-  return -1;
+-  // ---- 
+ 	volatile static int init = 0;
+ 	pthread_t td;
+ 	pthread_attr_t attr;

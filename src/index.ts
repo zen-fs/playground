@@ -58,9 +58,6 @@ mount(
 	})
 );
 
-// Web servers send what a link points to, so it can't be one of the fetched files
-fs.symlinkSync('bash', '/bin/sh');
-
 await init({
 	env: {
 		TERM: 'xterm-256color',

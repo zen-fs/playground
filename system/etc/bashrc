@@ -6,3 +6,8 @@ fi
 
 PS1='\[\e[2m\][\[\e[22;'$user_color'm\]\u@\H\[\e[39m\] \w\[\e[2m\]]\$\[\e[22m\] '
 unset user_color
+
+eval "$(dircolors --sh)"
+alias ls='ls --color=auto'
+alias dir='dir --color=auto'
+alias vdir='vdir --color=auto'
