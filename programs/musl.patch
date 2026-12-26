@@ -30,6 +30,30 @@ index 04aaae76..719c7908 100644
  
 -#define DECIMAL_DIG 21
 +#define DECIMAL_DIG 36
+diff --git a/crt/crt1-command.c b/crt/crt1-command.c
+index 86ea440c..6a63bf6f 100644
+--- a/crt/crt1-command.c
++++ b/crt/crt1-command.c
+@@ -2,10 +2,7 @@ extern int __main_void(void);
+ extern int __wali_startup(void);
+ extern int __wali_cleanup(void);
+ 
+-void __wali_proc_exit(int) __attribute((
+-  __import_module__("wali"),
+-  __import_name__("__proc_exit")
+-));
++_Noreturn void exit(int);
+ 
+ __attribute__((export_name("_start")))
+ void _start(void) {
+@@ -28,5 +25,6 @@ void _start(void) {
+     r = s;
+   }
+ exit_label:
+-  __wali_proc_exit(r);
++  // This also runs `atexit` handlers and flushes the standard streams
++  exit(r);
+ }
 diff --git a/src/startup/__main_void.c b/src/startup/__main_void.c
 index 78f68142..13910291 100644
 --- a/src/startup/__main_void.c

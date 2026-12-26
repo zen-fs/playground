@@ -47,8 +47,8 @@ build_toolchain() {
 }
 
 build_musl() {
-	[ -e sysroot/lib/libc.a ] && return
-	rm -rf musl
+	cmp -s "$source_directory/musl.patch" sysroot/musl.patch && return
+	rm -rf musl sysroot
 	git init -q musl
 	git -C musl fetch -q --depth 1 https://github.com/arjunr2/wali-musl.git "$musl_commit"
 	git -C musl checkout -q FETCH_HEAD
@@ -69,6 +69,7 @@ build_musl() {
 	# Where clang looks for them
 	mkdir -p sysroot/lib/wasm32-linux-muslwali
 	cp sysroot/lib/*.o sysroot/lib/wasm32-linux-muslwali
+	cp "$source_directory/musl.patch" sysroot
 }
 
 # configure <source> [argument]...: in a build directory of its own, which this leaves as the working directory
