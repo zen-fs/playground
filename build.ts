@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import { build, context, type BuildOptions, type PluginBuild } from 'esbuild';
-import { execFile, execSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { createServer, request } from 'node:http';
 import { join } from 'node:path/posix';
 import { parseArgs, promisify } from 'node:util';
+import makeIndex from '@zenfs/devel/make_index';
 import binaryen from './node_modules/binaryen/package.json' with { type: 'json' };
 import wali_precompiled from './wali_precomiled.json' with { type: 'json' };
 
@@ -113,6 +114,13 @@ function writeOsRelease(target: string): void {
 	);
 }
 
+/** The index of the files in the system, all of which are root's no matter who built them */
+function writeIndex(): void {
+	const index = makeIndex(outdir + '/system');
+	for (const stats of Object.values(index.entries)) stats.uid = stats.gid = 0;
+	fs.writeFileSync(outdir + '/index.json', JSON.stringify(index));
+}
+
 if (command === 'get-wasm') {
 	await getPrecompiledPrograms();
 	process.exit(0);
@@ -212,7 +220,7 @@ const config: BuildOptions = {
 
 					writeOsRelease(outdir + '/system/etc/os-release');
 
-					execSync('npx -s make-index build/system -o build/index.json -q', { stdio: 'inherit' });
+					writeIndex();
 				});
 			},
 		},
