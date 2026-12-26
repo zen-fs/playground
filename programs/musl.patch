@@ -30,6 +30,86 @@ index 04aaae76..719c7908 100644
  
 -#define DECIMAL_DIG 21
 +#define DECIMAL_DIG 36
+diff --git a/arch/wasm32/syscall_var.h b/arch/wasm32/syscall_var.h
+index 22d88161..78d69a3c 100644
+--- a/arch/wasm32/syscall_var.h
++++ b/arch/wasm32/syscall_var.h
+@@ -1,7 +1,6 @@
+ #ifndef _SYSCALL_VAR_H
+ #define _SYSCALL_VAR_H
+ #include <stdarg.h>
+-#include <stdio.h>
+ 
+ #define CASE_SYSCALL(name, ...) \
+   case SYS_##name: return __syscall_SYS_##name(__VA_ARGS__); break; 
+@@ -149,8 +148,58 @@ static long __syscall_vargs(long n, va_list ap) {
+ 		CASE_SYSCALL (getrandom, va_arg(ap, void*),va_arg(ap, unsigned int),va_arg(ap, int));
+ 		CASE_SYSCALL (statx, va_arg(ap, int),va_arg(ap, void*),va_arg(ap, int),va_arg(ap, unsigned int),va_arg(ap, void*));
+ 		CASE_SYSCALL (faccessat2, va_arg(ap, int),va_arg(ap, void*),va_arg(ap, int),va_arg(ap, int));
++		CASE_SYSCALL (capget, va_arg(ap, void*),va_arg(ap, void*));
++		CASE_SYSCALL (capset, va_arg(ap, void*),va_arg(ap, void*));
++		CASE_SYSCALL (rt_sigqueueinfo, va_arg(ap, int),va_arg(ap, int),va_arg(ap, void*));
++		CASE_SYSCALL (tgkill, va_arg(ap, int),va_arg(ap, int),va_arg(ap, int));
++		CASE_SYSCALL (pivot_root, va_arg(ap, void*),va_arg(ap, void*));
++		CASE_SYSCALL (mount, va_arg(ap, void*),va_arg(ap, void*),va_arg(ap, void*),va_arg(ap, unsigned long),va_arg(ap, void*));
++		CASE_SYSCALL (umount2, va_arg(ap, void*),va_arg(ap, int));
++		CASE_SYSCALL (getpriority, va_arg(ap, int),va_arg(ap, int));
++		CASE_SYSCALL (setpriority, va_arg(ap, int),va_arg(ap, int),va_arg(ap, int));
++		CASE_SYSCALL (reboot, va_arg(ap, int),va_arg(ap, int),va_arg(ap, unsigned int),va_arg(ap, void*));
++		CASE_SYSCALL (waitid, va_arg(ap, int),va_arg(ap, int),va_arg(ap, void*),va_arg(ap, int),va_arg(ap, void*));
++		CASE_SYSCALL (add_key, va_arg(ap, void*),va_arg(ap, void*),va_arg(ap, void*),va_arg(ap, unsigned int),va_arg(ap, int));
++		CASE_SYSCALL (request_key, va_arg(ap, void*),va_arg(ap, void*),va_arg(ap, void*),va_arg(ap, int));
++		CASE_SYSCALL (keyctl, va_arg(ap, int),va_arg(ap, unsigned long),va_arg(ap, unsigned long),va_arg(ap, unsigned long),va_arg(ap, unsigned long));
++		CASE_SYSCALL (ioprio_set, va_arg(ap, int),va_arg(ap, int),va_arg(ap, int));
++		CASE_SYSCALL (ioprio_get, va_arg(ap, int),va_arg(ap, int));
++		CASE_SYSCALL (mknodat, va_arg(ap, int),va_arg(ap, void*),va_arg(ap, int),va_arg(ap, unsigned long long));
++		CASE_SYSCALL (renameat, va_arg(ap, int),va_arg(ap, void*),va_arg(ap, int),va_arg(ap, void*));
++		CASE_SYSCALL (unshare, va_arg(ap, int));
++		CASE_SYSCALL (signalfd4, va_arg(ap, int),va_arg(ap, void*),va_arg(ap, unsigned int),va_arg(ap, int));
++		CASE_SYSCALL (inotify_init1, va_arg(ap, int));
++		CASE_SYSCALL (inotify_add_watch, va_arg(ap, int),va_arg(ap, void*),va_arg(ap, unsigned int));
++		CASE_SYSCALL (inotify_rm_watch, va_arg(ap, int),va_arg(ap, int));
++		CASE_SYSCALL (rt_tgsigqueueinfo, va_arg(ap, int),va_arg(ap, int),va_arg(ap, int),va_arg(ap, void*));
++		CASE_SYSCALL (name_to_handle_at, va_arg(ap, int),va_arg(ap, void*),va_arg(ap, void*),va_arg(ap, void*),va_arg(ap, int));
++		CASE_SYSCALL (open_by_handle_at, va_arg(ap, int),va_arg(ap, void*),va_arg(ap, int));
++		CASE_SYSCALL (syncfs, va_arg(ap, int));
++		CASE_SYSCALL (setns, va_arg(ap, int),va_arg(ap, int));
++		CASE_SYSCALL (getcpu, va_arg(ap, void*),va_arg(ap, void*),va_arg(ap, void*));
++		CASE_SYSCALL (kcmp, va_arg(ap, int),va_arg(ap, int),va_arg(ap, int),va_arg(ap, unsigned long),va_arg(ap, unsigned long));
++		CASE_SYSCALL (finit_module, va_arg(ap, int),va_arg(ap, void*),va_arg(ap, int));
++		CASE_SYSCALL (sched_setattr, va_arg(ap, int),va_arg(ap, void*),va_arg(ap, unsigned int));
++		CASE_SYSCALL (sched_getattr, va_arg(ap, int),va_arg(ap, void*),va_arg(ap, unsigned int),va_arg(ap, unsigned int));
++		CASE_SYSCALL (seccomp, va_arg(ap, unsigned int),va_arg(ap, unsigned int),va_arg(ap, void*));
++		CASE_SYSCALL (memfd_create, va_arg(ap, void*),va_arg(ap, unsigned int));
++		CASE_SYSCALL (bpf, va_arg(ap, int),va_arg(ap, void*),va_arg(ap, unsigned int));
++		CASE_SYSCALL (execveat, va_arg(ap, int),va_arg(ap, void*),va_arg(ap, void*),va_arg(ap, void*),va_arg(ap, int));
++		CASE_SYSCALL (pidfd_send_signal, va_arg(ap, int),va_arg(ap, int),va_arg(ap, void*),va_arg(ap, unsigned int));
++		CASE_SYSCALL (open_tree, va_arg(ap, int),va_arg(ap, void*),va_arg(ap, unsigned int));
++		CASE_SYSCALL (move_mount, va_arg(ap, int),va_arg(ap, void*),va_arg(ap, int),va_arg(ap, void*),va_arg(ap, unsigned int));
++		CASE_SYSCALL (fsopen, va_arg(ap, void*),va_arg(ap, unsigned int));
++		CASE_SYSCALL (fsconfig, va_arg(ap, int),va_arg(ap, unsigned int),va_arg(ap, void*),va_arg(ap, void*),va_arg(ap, int));
++		CASE_SYSCALL (fsmount, va_arg(ap, int),va_arg(ap, unsigned int),va_arg(ap, unsigned int));
++		CASE_SYSCALL (fspick, va_arg(ap, int),va_arg(ap, void*),va_arg(ap, unsigned int));
++		CASE_SYSCALL (pidfd_open, va_arg(ap, int),va_arg(ap, unsigned int));
++		CASE_SYSCALL (clone3, va_arg(ap, void*),va_arg(ap, unsigned int));
++		CASE_SYSCALL (close_range, va_arg(ap, unsigned int),va_arg(ap, unsigned int),va_arg(ap, int));
++		CASE_SYSCALL (openat2, va_arg(ap, int),va_arg(ap, void*),va_arg(ap, void*),va_arg(ap, unsigned int));
++		CASE_SYSCALL (pidfd_getfd, va_arg(ap, int),va_arg(ap, int),va_arg(ap, unsigned int));
++		CASE_SYSCALL (epoll_pwait2, va_arg(ap, int),va_arg(ap, void*),va_arg(ap, int),va_arg(ap, void*),va_arg(ap, void*),va_arg(ap, unsigned int));
++		CASE_SYSCALL (mount_setattr, va_arg(ap, int),va_arg(ap, void*),va_arg(ap, unsigned int),va_arg(ap, void*),va_arg(ap, unsigned int));
+     default: {
+-      printf("Invalid syscall var call -- NR %d\n",  n);
+       return -ENOSYS;
+     }
+   }
+@@ -301,7 +350,6 @@ static long __syscall_var(long n, long a1, long a2, long a3, long a4, long a5, l
+ 		CASE_SYSCALL (statx, (int)a1,(char*)a2,(int)a3,(unsigned int)a4,(void*)a5);
+ 		CASE_SYSCALL (faccessat2, (int)a1,(char*)a2,(int)a3,(int)a4);
+     default: {
+-      printf("Invalid syscall var call -- NR %d\n",  n);
+       return -ENOSYS;
+     }
+   }
 diff --git a/crt/crt1-command.c b/crt/crt1-command.c
 index 86ea440c..6a63bf6f 100644
 --- a/crt/crt1-command.c
@@ -53,6 +133,17 @@ index 86ea440c..6a63bf6f 100644
 -  __wali_proc_exit(r);
 +  // This also runs `atexit` handlers and flushes the standard streams
 +  exit(r);
+ }
+diff --git a/src/linux/reboot.c b/src/linux/reboot.c
+index 7f12af79..f131745f 100644
+--- a/src/linux/reboot.c
++++ b/src/linux/reboot.c
+@@ -3,5 +3,5 @@
+ 
+ int reboot(int type)
+ {
+-	return syscall(SYS_reboot, 0xfee1dead, 672274793, type);
++	return syscall(SYS_reboot, 0xfee1dead, 672274793, type, 0);
  }
 diff --git a/src/startup/__main_void.c b/src/startup/__main_void.c
 index 78f68142..13910291 100644
