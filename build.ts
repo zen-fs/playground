@@ -100,11 +100,11 @@ function writeOsRelease(target: string): void {
 	fs.writeFileSync(
 		target,
 		[
-			'NAME="ZenFS"',
+			'NAME="ZenFS Playground"',
 			'ID=zenfs',
 			`VERSION="${version}"`,
 			`VERSION_ID=${version}`,
-			`PRETTY_NAME="ZenFS ${version}"`,
+			`PRETTY_NAME="ZenFS Playground ${version}"`,
 			'ANSI_COLOR="0;36"',
 			'HOME_URL="https://zenfs.dev"',
 			'DOCUMENTATION_URL="https://zenfs.dev/linux"',
