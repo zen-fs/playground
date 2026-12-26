@@ -4,6 +4,7 @@
 		{
 			"name": "bash",
 			"path": "sample-apps/bash/bash.wasm",
+			"passes": ["--fpcast-emu"],
 			"sha256": "5c7bfd3e327ad534696b08d14bf0c781b50b8a6b1387b45269d819e373de283b"
 		},
 		{

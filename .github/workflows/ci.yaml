@@ -35,6 +35,13 @@ jobs:
             - name: Linting
               run: npm run lint
 
+            - name: Cache converted programs
+              uses: actions/cache@v6
+              with:
+                  path: tmp/wali
+                  key: wali-${{ hashFiles('build.ts', 'wali_precomiled.json', 'node_modules/binaryen/package.json') }}
+                  restore-keys: wali-
+
             - name: Build
               run: npm run build
 
