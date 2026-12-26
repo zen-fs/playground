@@ -5,7 +5,6 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { createServer, request } from 'node:http';
 import { join } from 'node:path/posix';
-import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import binaryen from './node_modules/binaryen/package.json' with { type: 'json' };
 import wali_precompiled from './wali_precomiled.json' with { type: 'json' };
@@ -160,13 +159,6 @@ const shared_config: BuildOptions = {
 	plugins: [dedupe],
 };
 
-const lib_config: BuildOptions = {
-	...shared_config,
-	outdir: outdir + '/system/lib',
-	splitting: true,
-	entryPoints: [{ in: fileURLToPath(import.meta.resolve('utilium/shell')), out: 'utilium/shell' }],
-};
-
 const bin_config: BuildOptions = {
 	...shared_config,
 	outdir: outdir + '/system/bin',
@@ -202,7 +194,6 @@ const config: BuildOptions = {
 			setup({ onStart }: PluginBuild): void | Promise<void> {
 				onStart(async () => {
 					fs.rmSync(bin_config.outdir!, { recursive: true, force: true });
-					fs.rmSync(lib_config.outdir!, { recursive: true, force: true });
 
 					await build(bin_config);
 					for (const file of fs.readdirSync(bin_config.outdir!)) {
@@ -215,8 +206,6 @@ const config: BuildOptions = {
 					const node = join(interpreter_config.outdir!, 'node');
 					fs.chmodSync(node + '.js', 0o755);
 					fs.renameSync(node + '.js', node);
-
-					await build(lib_config);
 
 					await getPrecompiledPrograms();
 					if (fs.existsSync('system')) fs.cpSync('system', 'build/system', { recursive: true });

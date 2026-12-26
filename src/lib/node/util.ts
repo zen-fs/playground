@@ -1,5 +1,6 @@
 import type { InspectColor, ParseArgsConfig, ParseArgsOptionDescriptor, ParseArgsOptionsConfig, parseArgs as nodeParseArgs } from 'node:util';
-import { argv } from '@zenfs/linux/uapi/process';
+import { argv, environ } from '@zenfs/linux/uapi/process';
+import { stdout } from './process.js';
 
 /**
  * ANSI escape codes for each format, from `util.inspect.colors`.
@@ -51,14 +52,21 @@ export const colors: Record<string, [open: number, close: number]> = {
 	bgWhiteBright: [107, 49],
 };
 
+export interface StyleTextOptions {
+	validateStream?: boolean;
+	stream?: { isTTY: boolean };
+}
+
 /**
  * A polyfill for `util.styleText`.
- * Colors are always emitted since the terminal always supports them.
+ * Text is left plain when the stream isn't a terminal or `NO_COLOR` is set, unless `validateStream` is false.
  * When an array is passed, formats are applied left to right, so later ones win.
  */
-export function styleText(format: InspectColor | readonly InspectColor[], text: string): string {
+export function styleText(format: InspectColor | readonly InspectColor[], text: string, { validateStream = true, stream = stdout }: StyleTextOptions = {}): string {
+	if (validateStream && (!stream.isTTY || environ().NO_COLOR)) return text;
+
 	if (typeof format != 'string') {
-		for (let i = format.length - 1; i >= 0; i--) text = styleText(format[i], text);
+		for (let i = format.length - 1; i >= 0; i--) text = styleText(format[i], text, { validateStream: false });
 		return text;
 	}
 

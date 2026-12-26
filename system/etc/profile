@@ -1,1 +1,6 @@
 export PATH
+export HOSTNAME
+
+if [ "$BASH" ] && [ "$PS1" ]; then
+	. /etc/bashrc
+fi

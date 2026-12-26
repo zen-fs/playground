@@ -1,0 +1,8 @@
+if [ "$EUID" = 0 ]; then
+	user_color=35
+else
+	user_color=32
+fi
+
+PS1='\[\e[2m\][\[\e[22;'$user_color'm\]\u@\H\[\e[39m\] \w\[\e[2m\]]\$\[\e[22m\] '
+unset user_color

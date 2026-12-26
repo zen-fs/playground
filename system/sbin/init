@@ -1,4 +1,7 @@
 #!/bin/sh
 
 hostname -b -F /etc/hostname
-login -f root
+
+while :; do
+	login -f root
+done

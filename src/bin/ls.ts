@@ -92,6 +92,8 @@ const keys: Record<number, string> = {
 };
 
 function colorize(text: string, stats: fs.Stats) {
+	if (!process.stdout.isTTY) return text;
+
 	if (database.size) {
 		const type = keys[stats.mode & S_IFMT] ?? (stats.mode & 0o111 ? 'ex' : `*${path.extname(text)}`);
 		const attributes = database.get(type) ?? database.get('fi');
