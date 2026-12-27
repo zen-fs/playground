@@ -40,7 +40,16 @@ build_toolchain() {
 
 	cat > cc <<-END
 		#!/bin/sh
-		exec "$root/$sdk/bin/clang" --no-default-config --target=wasm32-unknown-linux-muslwali --sysroot="$root/sysroot" -L"$root/sysroot/lib" -pthread -matomics -mbulk-memory -idirafter "$root/headers" -Wl,--shared-memory,--export-memory,--max-memory=2147483648,-z,stack-size=1048576 -Wno-unused-command-line-argument "\$@"
+		link="-L$root/sysroot/lib -Wl,--shared-memory,--export-memory,--max-memory=2147483648,-z,stack-size=1048576"
+		for argument; do
+			shift
+			case "\$argument" in
+				-c|-E|-S|-fsyntax-only) link= ;;
+				-Wl,--start-group|-Wl,--end-group) continue ;;
+			esac
+			set -- "\$@" "\$argument"
+		done
+		exec "$root/$sdk/bin/clang" --no-default-config --target=wasm32-unknown-linux-muslwali --sysroot="$root/sysroot" -pthread -matomics -mbulk-memory -idirafter "$root/headers" \$link "\$@"
 	END
 	chmod +x cc
 	ln -s "$sdk/bin" toolchain
