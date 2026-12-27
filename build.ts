@@ -61,8 +61,6 @@ interface Program extends Source {
 	output: string;
 	/** A file with the names in quotes that the program should have links from */
 	links?: string;
-	/** What to do before Asyncify */
-	passes?: string[];
 }
 
 const { musl, toolchain, precompiled } = build_data;
@@ -79,11 +77,20 @@ const build_root = resolve('tmp/programs');
 const build_log = join(build_root, 'build.log');
 const sysroot = join(build_root, 'sysroot');
 
+/** The C library, which the dynamic linker is a part of */
+const libc_name = 'libc.so';
+const libc_path = join(sysroot, 'lib', libc_name);
+
 const target = 'wasm32-unknown-linux-muslwali';
 
-const compiler_options = `--no-default-config --target=${target} -pthread -matomics -mbulk-memory`;
-const linker_options = '-Wl,--shared-memory,--export-memory,--max-memory=2147483648,-z,stack-size=1048576';
-const musl_options = { ARCH: 'wasm32', SHARED_LIBS: '', CPPFLAGS: '-D__wali_printscan_enable_long_double' };
+const compiler_options = `--no-default-config --target=${target} -pthread -matomics -mbulk-memory -fPIC -fvisibility=default`;
+const linker_options = {
+	all: '-Wl,--shared-memory,--max-memory=2147483648',
+	static: '-Wl,--export-memory,-z,stack-size=1048576',
+	dynamic: `-nostartfiles ${sysroot}/lib/Scrt1.o -Wl,-pie,-Bdynamic,--import-memory,--no-shlib-sigcheck,--export-dynamic`,
+	shared: '-nostartfiles -Wl,--no-entry,--import-memory,--no-shlib-sigcheck,--export-dynamic,--export-if-defined=__wasm_call_ctors,--unresolved-symbols=import-dynamic',
+};
+const musl_options = { ARCH: 'wasm32', CPPFLAGS: '-D__wali_printscan_enable_long_double', CFLAGS_AUTO: '-O3 -w' };
 
 /** Run a command that has a lot of output */
 async function run(cwd: string, command: string, args: string[], environment?: Record<string, string>): Promise<void> {
@@ -143,14 +150,17 @@ async function unpack({ name, url, sha256 }: Source): Promise<string> {
 	return directory;
 }
 
-/** A script that compiles for the right target, and only has options for the linker when it links */
+/** A script that compiles for the right target. It links with shared libraries by default, and only has options for the linker when it links. */
 function compiler_script(clang: string): string {
 	return `#!/bin/sh
-link="-L${sysroot}/lib ${linker_options}"
+all="-L${sysroot}/lib ${linker_options.all}"
+link="$all ${linker_options.dynamic}"
 for argument; do
 	shift
 	case "$argument" in
-		-c|-E|-S|-fsyntax-only) link= ;;
+		-c|-E|-S|-fsyntax-only) all= link= ;;
+		-shared) link="$all ${linker_options.shared}" ;;
+		-static) link="$all ${linker_options.static}" ;;
 		-Wl,--start-group|-Wl,--end-group) continue ;;
 	esac
 	set -- "$@" "$argument"
@@ -197,8 +207,13 @@ async function buildMusl(): Promise<void> {
 		CC: tools + '/clang --no-default-config',
 		AR: tools + '/llvm-ar',
 		RANLIB: tools + '/llvm-ranlib',
-		prefix: sysroot,
-		bindir: sysroot + '/bin',
+		NM: tools + '/llvm-nm',
+		LIBCC: fs.globSync(join(fs.realpathSync(tools), '../lib/clang/*/lib', target, 'libclang_rt.builtins.a'))[0],
+		// Paths in the system, since programs have the one of the dynamic linker in them
+		prefix: '',
+		bindir: '/bin',
+		syslibdir: '/lib',
+		DESTDIR: sysroot,
 	};
 	const lines = Object.entries(options).map(([name, value]) => `${name} = ${value}\n`);
 	fs.writeFileSync(join(directory, 'config.mak'), lines.join(''));
@@ -243,36 +258,53 @@ async function buildProgram(program: Program): Promise<string> {
 /** Everything the programs use, since `--all-features` includes some that browsers don't have */
 const wasm_features = ['threads', 'bulk-memory', 'mutable-globals', 'sign-ext', 'nontrapping-float-to-int'].map(name => '--enable-' + name);
 
-/** Makes `fork` and `setjmp` work, by letting programs leave their call stack and come back to it */
-const asyncify = ['--asyncify', '--pass-arg=asyncify-imports@wali.SYS_fork,wali.SYS_clone,wali.SYS_clone3,wali.setjmp,wali.sigsetjmp'];
+/** What can take a program off of its call stack, which is how `fork` and `setjmp` work */
+const suspending_calls = ['SYS_fork', 'SYS_clone', 'SYS_clone3', 'setjmp', 'sigsetjmp'].map(name => 'wali.' + name);
 
 /** Signal handlers look unused, since nothing in the program calls them */
 const keep_handlers = '--skip-pass=remove-unused-module-elements';
 
 const cache = 'tmp/wali';
 
-function wasm_opt_arguments(passes: string[] = []): string[] {
+/** Everything with the same C library needs the same options, since they can call each other through pointers */
+function wasm_opt_arguments(is_linked: boolean, suspending: string[]): string[] {
+	const passes = is_linked ? ['--fpcast-emu'] : [];
+	const asyncify = ['--asyncify', '--pass-arg=asyncify-imports@' + suspending.join(',')];
+	if (is_linked) asyncify.push('--pass-arg=asyncify-import-globals');
+
 	// Asyncify is a lot slower when the program isn't optimized before it
 	return [...wasm_features, keep_handlers, ...passes, '-O2', ...asyncify, '-O2'];
 }
 
 /** Where a converted program goes. The digest changes along with anything that it is made from. */
-function converted_path(name: string, source: string, passes?: string[]): string {
-	return join(cache, `${name}-${digest(source, binaryen.version, ...wasm_opt_arguments(passes))}.wasm`);
+function converted_path(name: string, source: string): string {
+	const options = [true, false].flatMap(is_linked => wasm_opt_arguments(is_linked, suspending_calls));
+	return join(cache, `${name}-${digest(source, binaryen.version, ...options)}.wasm`);
 }
 
 interface Conversion {
 	name: string;
-	passes?: string[];
 	original: string;
 	converted: string;
 }
 
+/** What else a module imports that can end up in one of the {@link suspending_calls}, which is any function of another library */
+function suspending_imports(module: WebAssembly.Module): string[] {
+	const libc = new WebAssembly.Module(fs.readFileSync(libc_path));
+	const harmless = new Set(WebAssembly.Module.exports(libc).map(({ name }) => name)).difference(new Set(musl.suspending));
+	return WebAssembly.Module.imports(module)
+		.filter(({ module, kind, name }) => module == 'env' && kind == 'function' && !harmless.has(name))
+		.map(({ name }) => 'env.' + name);
+}
+
 /** Convert a program with Binaryen, which can take more than a minute */
-async function convertProgram({ passes, original, converted }: Conversion): Promise<io.jobs.JobResult> {
+async function convertProgram({ original, converted }: Conversion): Promise<io.jobs.JobResult> {
 	const unfinished = converted + '.unfinished';
 	try {
-		await promisify(execFile)('node_modules/.bin/wasm-opt', [...wasm_opt_arguments(passes), original, '-o', unfinished]);
+		const module = new WebAssembly.Module(fs.readFileSync(original));
+		const is_linked = WebAssembly.Module.imports(module).some(({ kind }) => kind == 'memory');
+		const suspending = [...suspending_calls, ...(is_linked ? suspending_imports(module) : [])];
+		await promisify(execFile)('node_modules/.bin/wasm-opt', [...wasm_opt_arguments(is_linked, suspending), original, '-o', unfinished]);
 	} catch (error) {
 		return { status: 'failed', text: io.errorText(error) };
 	}
@@ -281,11 +313,11 @@ async function convertProgram({ passes, original, converted }: Conversion): Prom
 }
 
 /**
- * Get programs that are ready to run. What isn't in the cache yet is built one after the other, since they share a C library.
+ * Get programs and libraries that are ready to run. What isn't in the cache yet is built one after the other, since they share a C library.
  * @returns where they are, by name
  */
 async function getPrograms(names: string[]): Promise<Map<string, string>> {
-	const unknown = names.find(name => !(name in built_programs) && !(name in precompiled.programs));
+	const unknown = names.find(name => !all_programs.includes(name));
 	if (unknown) throw new Error('Unknown program: ' + unknown);
 
 	fs.mkdirSync(cache, { recursive: true });
@@ -294,22 +326,29 @@ async function getPrograms(names: string[]): Promise<Map<string, string>> {
 
 	const programs = new Map<string, string>();
 	const conversions: Conversion[] = [];
+	const common = [musl, toolchain.sha256, compiler_options, linker_options, musl_options];
+
+	const libc = converted_path(libc_name, JSON.stringify(common));
+	if (names.includes(libc_name)) programs.set(libc_name, libc);
+	if (names.includes(libc_name) && !fs.existsSync(libc)) {
+		await buildToolchain();
+		await buildMusl();
+		conversions.push({ name: libc_name, original: libc_path, converted: libc });
+	}
 
 	for (const name of names) {
 		if (!(name in built_programs)) continue;
 		const program = built_programs[name];
-		const { passes, links } = program;
-		const source = JSON.stringify([musl.commit, toolchain.sha256, compiler_options, linker_options, musl_options, program]);
-		const converted = converted_path(name, source, passes);
+		const converted = converted_path(name, JSON.stringify([common, program]));
 		programs.set(name, converted);
 		if (fs.existsSync(converted)) continue;
 
 		await buildToolchain();
 		await buildMusl();
-		conversions.push({ name, passes, original: await buildProgram(program), converted });
+		conversions.push({ name, original: await buildProgram(program), converted });
 
-		if (!links) continue;
-		const quoted = fs.readFileSync(join(build_root, program.name, 'build', links), 'utf8').matchAll(/"([^"]+)"/g);
+		if (!program.links) continue;
+		const quoted = fs.readFileSync(join(build_root, program.name, 'build', program.links), 'utf8').matchAll(/"([^"]+)"/g);
 		const targets = Array.from(quoted, ([, link]) => link).filter(link => link != name);
 		fs.writeFileSync(converted + '.links', targets.join('\n'));
 	}
@@ -336,23 +375,27 @@ async function getPrograms(names: string[]): Promise<Map<string, string>> {
 	return programs;
 }
 
-const all_programs = [...Object.keys(built_programs), ...Object.keys(precompiled.programs)];
+const all_programs = [libc_name, ...Object.keys(built_programs), ...Object.keys(precompiled.programs)];
 
-async function installPrograms(into: string = 'system/bin'): Promise<void> {
+async function installPrograms(): Promise<void> {
 	const programs = await getPrograms(all_programs);
-	fs.rmSync(into, { recursive: true, force: true });
-	fs.mkdirSync(into, { recursive: true });
+	const [bin, lib] = ['system/bin', 'system/lib'];
+	for (const directory of [bin, lib]) {
+		fs.rmSync(directory, { recursive: true, force: true });
+		fs.mkdirSync(directory, { recursive: true });
+	}
 
 	for (const [name, converted] of programs) {
-		const path = join(into, name);
+		const path = join(name == libc_name ? lib : bin, name);
 		fs.copyFileSync(converted, path);
 		fs.chmodSync(path, 0o755);
 
 		if (!fs.existsSync(converted + '.links')) continue;
-		for (const link of fs.readFileSync(converted + '.links', 'utf8').split('\n')) fs.symlinkSync(name, join(into, link));
+		for (const link of fs.readFileSync(converted + '.links', 'utf8').split('\n')) fs.symlinkSync(name, join(bin, link));
 	}
 
-	fs.symlinkSync('bash', join(into, 'sh'));
+	fs.symlinkSync('bash', join(bin, 'sh'));
+	fs.symlinkSync(libc_name, join(lib, 'ld-musl-wasm32.so.1'));
 }
 
 /**

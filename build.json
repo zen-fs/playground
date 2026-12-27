@@ -1,7 +1,40 @@
 {
 	"musl": {
 		"url": "https://github.com/james-pre/wali-musl-libc.git",
-		"commit": "3af01d846ee6a036d29a5e3b7161581ef1d5afe5"
+		"commit": "00a57e07231cba3ff2528a2c25848631492a1353",
+		"suspending": [
+			"_Fork",
+			"bsearch",
+			"call_once",
+			"daemon",
+			"dl_iterate_phdr",
+			"dlopen",
+			"exit",
+			"fork",
+			"forkpty",
+			"ftw",
+			"glob",
+			"lfind",
+			"lsearch",
+			"nftw",
+			"pclose",
+			"popen",
+			"posix_spawn",
+			"posix_spawnp",
+			"pthread_once",
+			"qsort",
+			"qsort_r",
+			"quick_exit",
+			"scandir",
+			"system",
+			"tdelete",
+			"tdestroy",
+			"tfind",
+			"tsearch",
+			"twalk",
+			"vfork",
+			"wordexp"
+		]
 	},
 	"toolchain": {
 		"name": "wasi-sdk-35.0-x86_64-linux",
@@ -30,8 +63,7 @@
 				"bash_cv_sys_named_pipes": "present",
 				"bash_cv_unusable_rtsigs": "no"
 			},
-			"output": "bash",
-			"passes": ["--fpcast-emu"]
+			"output": "bash"
 		},
 		"coreutils": {
 			"name": "coreutils-9.13",
