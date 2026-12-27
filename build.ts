@@ -9,19 +9,22 @@ import { createServer, request } from 'node:http';
 import { availableParallelism } from 'node:os';
 import { basename, join, resolve } from 'node:path/posix';
 import { parseArgs, promisify } from 'node:util';
-import makeIndex from '@zenfs/devel/make_index';
+import { gzipSync } from 'node:zlib';
+import type { SystemArchives } from './src/system.js';
 import build_data from './build.json' with { type: 'json' };
 import binaryen from './node_modules/binaryen/package.json' with { type: 'json' };
 
 const {
-	values: { port, verbose, help },
+	values: { port, verbose, help, systemd: with_systemd },
 	positionals: [command = 'build', ...names],
 } = parseArgs({
 	options: {
 		port: { short: 'p', type: 'string', default: '8000' },
 		verbose: { short: 'v', type: 'boolean', default: false },
 		help: { short: 'h', type: 'boolean', default: false },
+		systemd: { type: 'boolean', default: true },
 	},
+	allowNegative: true,
 	allowPositionals: true,
 });
 
@@ -33,10 +36,12 @@ Commands:
   watch               Build again when something changes
   dev                 Do that and start a server
   programs [name...]  Only build and convert programs
+  systemd             Only build systemd, which needs meson, ninja, gperf and Jinja
 
 Options:
   -p, --port <port>   What the server listens on, 8000 by default
   -v, --verbose       Show the output of every command, instead of the end of it when one fails
+      --no-systemd    Leave systemd out
   -h, --help          Show this`);
 	process.exit();
 }
@@ -63,7 +68,10 @@ interface Program extends Source {
 	links?: string;
 }
 
-const { musl, toolchain, precompiled } = build_data;
+/** Something that is built with meson, either from an archive or a Git repository */
+type Project = { name: string; url: string; options: string[] } & ({ sha256: string } | { commit: string });
+
+const { musl, toolchain, precompiled, systemd } = build_data;
 const built_programs: Record<string, Program> = build_data.programs;
 
 function digest(...parts: (string | Uint8Array)[]): string {
@@ -174,21 +182,33 @@ exec "${clang}" ${compiler_options} --sysroot="${sysroot}" -idirafter "${build_r
 async function buildToolchain(): Promise<void> {
 	const tools = join(build_root, 'toolchain');
 	fs.writeFileSync(join(build_root, 'cc'), compiler_script(tools + '/clang'), { mode: 0o755 });
-	if (fs.existsSync(tools)) return;
-
-	const directory = await unpack(toolchain);
-	const [runtime] = fs.globSync(join(directory, 'lib/clang/*/lib'));
-	fs.symlinkSync('wasm32-unknown-wasip1-threads', join(runtime, target));
-
 	// The headers of the kernel, without the ones of the host's C library
 	const asm = ['/usr/include/asm', ...fs.globSync('/usr/include/*-linux-gnu/asm')].find(path => fs.existsSync(path));
 	if (!asm) throw new Error('The Linux headers are missing');
 	const headers = join(build_root, 'headers');
 	fs.rmSync(headers, { recursive: true, force: true });
 	fs.mkdirSync(headers);
-	for (const [name, path] of Object.entries({ linux: '/usr/include/linux', 'asm-generic': '/usr/include/asm-generic', asm })) fs.symlinkSync(path, join(headers, name));
+	for (const path of [asm, ...['linux', 'asm-generic', 'mtd'].map(name => '/usr/include/' + name)]) fs.symlinkSync(path, join(headers, basename(path)));
+
+	if (fs.existsSync(tools)) return;
+
+	const directory = await unpack(toolchain);
+	const [runtime] = fs.globSync(join(directory, 'lib/clang/*/lib'));
+	fs.symlinkSync('wasm32-unknown-wasip1-threads', join(runtime, target));
 
 	fs.symlinkSync(join(directory, 'bin'), tools);
+}
+
+/** Get a new copy of a commit @returns where it is */
+async function clone(name: string, url: string, commit: string): Promise<string> {
+	const directory = join(build_root, name);
+	await step('Cloning ' + name, async () => {
+		fs.rmSync(directory, { recursive: true, force: true });
+		await run(build_root, 'git', ['init', '-q', directory]);
+		await run(directory, 'git', ['fetch', '-q', '--depth', '1', url, commit]);
+		await run(directory, 'git', ['checkout', '-q', 'FETCH_HEAD']);
+	});
+	return directory;
 }
 
 async function buildMusl(): Promise<void> {
@@ -196,12 +216,7 @@ async function buildMusl(): Promise<void> {
 	if (fs.existsSync(built) && fs.readFileSync(built, 'utf8') == musl.commit) return;
 
 	const directory = join(build_root, 'musl');
-	await step('Cloning musl', async () => {
-		fs.rmSync(directory, { recursive: true, force: true });
-		await run(build_root, 'git', ['init', '-q', directory]);
-		await run(directory, 'git', ['fetch', '-q', '--depth', '1', musl.url, musl.commit]);
-		await run(directory, 'git', ['checkout', '-q', 'FETCH_HEAD']);
-	});
+	await clone('musl', musl.url, musl.commit);
 
 	const tools = join(build_root, 'toolchain');
 	const options = {
@@ -329,8 +344,18 @@ async function convertProgram({ original, converted }: Conversion): Promise<io.j
 	} catch (error) {
 		return { status: 'failed', text: io.errorText(error) };
 	}
+	fs.chmodSync(unfinished, fs.statSync(original).mode);
 	fs.renameSync(unfinished, converted);
 	return { status: 'succeeded', text: `${(fs.statSync(converted).size / 1048576).toFixed(1)} MB` };
+}
+
+async function convertPrograms(conversions: Conversion[]): Promise<void> {
+	if (!conversions.length) return;
+	const { failed } = await io.jobs.runWithData(
+		{ concurrency: availableParallelism(), jobStartText: 'converting', name: ({ name }: Conversion) => name, run: convertProgram },
+		conversions
+	);
+	if (failed) throw new Error('Some programs could not be converted');
 }
 
 /**
@@ -347,8 +372,6 @@ async function getPrograms(names: string[]): Promise<Map<string, string>> {
 
 	const programs = new Map<string, string>();
 	const conversions: Conversion[] = [];
-	const common = [musl, toolchain.sha256, compiler_options, linker_options, musl_options];
-
 	const libc = converted_path(libc_name, JSON.stringify(common));
 	if (names.includes(libc_name)) programs.set(libc_name, libc);
 	if (names.includes(libc_name) && !fs.existsSync(libc)) {
@@ -385,38 +408,130 @@ async function getPrograms(names: string[]): Promise<Map<string, string>> {
 		conversions.push({ name, original, converted });
 	}
 
-	if (conversions.length) {
-		const { failed } = await io.jobs.runWithData(
-			{ concurrency: availableParallelism(), jobStartText: 'converting', name: ({ name }: Conversion) => name, run: convertProgram },
-			conversions
-		);
-		if (failed) throw new Error('Some programs could not be converted');
-	}
-
+	await convertPrograms(conversions);
 	return programs;
 }
 
+/** What everything that is built from source depends on */
+const common = [musl, toolchain.sha256, compiler_options, linker_options, musl_options];
+
 const all_programs = [libc_name, ...Object.keys(built_programs), ...Object.keys(precompiled.programs)];
 
-async function installPrograms(): Promise<void> {
-	const programs = await getPrograms(all_programs);
-	const [bin, lib] = ['system/bin', 'system/lib'];
-	for (const directory of [bin, lib]) {
-		fs.rmSync(directory, { recursive: true, force: true });
-		fs.mkdirSync(directory, { recursive: true });
-	}
+/** Everything in the system, before it is packed */
+const system_root = 'tmp/system';
+const system_bin = join(system_root, 'usr/bin');
 
-	for (const [name, converted] of programs) {
-		const path = join(name == libc_name ? lib : bin, name);
+async function installPrograms(): Promise<void> {
+	const lib = join(system_root, 'usr/lib');
+	fs.mkdirSync(lib, { recursive: true });
+
+	for (const [name, converted] of await getPrograms(all_programs)) {
+		const path = join(name == libc_name ? lib : system_bin, name);
 		fs.copyFileSync(converted, path);
 		fs.chmodSync(path, 0o755);
 
 		if (!fs.existsSync(converted + '.links')) continue;
-		for (const link of fs.readFileSync(converted + '.links', 'utf8').split('\n')) fs.symlinkSync(name, join(bin, link));
+		for (const link of fs.readFileSync(converted + '.links', 'utf8').split('\n')) fs.symlinkSync(name, join(system_bin, link));
 	}
 
-	fs.symlinkSync('bash', join(bin, 'sh'));
+	fs.symlinkSync('bash', join(system_bin, 'sh'));
 	fs.symlinkSync(libc_name, join(lib, 'ld-musl-wasm32.so.1'));
+}
+
+/** Install something that is built with meson into a directory, and for what is built after it */
+async function installProject(project: Project, into: string): Promise<void> {
+	const { name, url, options } = project;
+	const source = 'commit' in project ? await clone(name, url, project.commit) : await unpack(project);
+
+	const tool = (name: string): string => `${name} = '${build_root}/toolchain/llvm-${name}'`;
+	const cross_file = join(build_root, 'cross.ini');
+	const cross = [
+		'[binaries]',
+		`c = '${build_root}/cc'`,
+		...['ar', 'ranlib', 'strip', 'objcopy'].map(tool),
+		"pkg-config = 'pkg-config'",
+		'[properties]',
+		`sys_root = '${sysroot}'`,
+		`pkg_config_libdir = '${sysroot}/usr/lib/pkgconfig'`,
+		'needs_exe_wrapper = true',
+		'[host_machine]',
+		"system = 'linux'",
+		"cpu_family = 'wasm32'",
+		"cpu = 'wasm32'",
+		"endian = 'little'",
+	];
+	fs.writeFileSync(cross_file, cross.join('\n') + '\n');
+
+	await step('Configuring ' + name, () => run(source, 'meson', ['setup', 'build-wasm', '--cross-file', cross_file, ...systemd.options, ...options.map(option => '-D' + option)]));
+	await step('Building ' + name, () => run(source, 'ninja', ['-C', 'build-wasm']));
+	for (const destination of [sysroot, into]) await run(source, 'meson', ['install', '--quiet', '--no-rebuild', '-C', 'build-wasm', '--destdir', resolve(destination)]);
+}
+
+function is_module(path: string): boolean {
+	const file = fs.openSync(path, 'r');
+	const magic = Buffer.alloc(4);
+	fs.readSync(file, magic);
+	fs.closeSync(file);
+	return magic.toString('latin1') == '\0asm';
+}
+
+const files_in = (directory: string): string[] =>
+	fs
+		.readdirSync(directory, { recursive: true, withFileTypes: true })
+		.filter(entry => entry.isFile())
+		.map(({ parentPath, name }) => join(parentPath, name))
+		.sort();
+
+/** What is added to the system to start it with systemd @returns the archive */
+async function getSystemd(): Promise<string> {
+	const configuration = files_in('systemd').map(path => path + '\n' + fs.readFileSync(path, 'utf8'));
+	const archive = converted_path('systemd', JSON.stringify([common, systemd, configuration])).replace(/\.wasm$/, '.tar.gz');
+	if (fs.existsSync(archive)) return archive;
+
+	fs.mkdirSync(cache, { recursive: true });
+	fs.mkdirSync(build_root, { recursive: true });
+	await buildToolchain();
+	await buildMusl();
+
+	const root = join(build_root, 'systemd-root');
+	fs.rmSync(root, { recursive: true, force: true });
+	for (const project of systemd.projects as Project[]) await installProject(project, root);
+
+	for (const path of fs.globSync(systemd.exclude, { cwd: root })) fs.rmSync(join(root, path), { recursive: true });
+	await convertPrograms(
+		files_in(root)
+			.filter(is_module)
+			.map(path => ({ name: basename(path), original: path, converted: path }))
+	);
+
+	fs.cpSync('systemd', root, { recursive: true, verbatimSymlinks: true });
+	await pack(root, archive);
+	return archive;
+}
+
+/** What files in archives say about when they were changed, so that archives only change along with files */
+const archive_time = Date.UTC(2026, 11, 1) / 1000;
+
+/** Make an archive, in which everything is root's no matter who built it */
+async function pack(directory: string, archive: string): Promise<void> {
+	const options = ['--format=ustar', '--sort=name', '--owner=0', '--group=0', '--numeric-owner', '--mode=go-w', `--mtime=@${archive_time}`];
+	const { stdout } = await promisify(execFile)('tar', [...options, '-C', directory, '-c', '.'], { encoding: 'buffer', maxBuffer: Infinity });
+	fs.writeFileSync(archive + '.unfinished', gzipSync(stdout, { level: 9 }));
+	fs.renameSync(archive + '.unfinished', archive);
+}
+
+/** Put archives where they are downloaded from. They can be cached forever, since the names change along with what is in them. */
+function publish(archives: Record<string, string>): void {
+	for (const old of fs.globSync(outdir + '/*.tar.gz')) fs.rmSync(old);
+
+	const published: SystemArchives = {};
+	for (const [name, archive] of Object.entries(archives)) {
+		const data = fs.readFileSync(archive);
+		const path = `${name}-${digest(data).slice(0, 16)}.tar.gz`;
+		fs.writeFileSync(join(outdir, path), data);
+		published[name] = { path, size: data.byteLength };
+	}
+	fs.writeFileSync(outdir + '/system.json', JSON.stringify(published));
 }
 
 /**
@@ -441,24 +556,6 @@ function writeOsRelease(target: string): void {
 			'BUG_REPORT_URL="https://github.com/zen-fs/core/issues"',
 		].join('\n') + '\n'
 	);
-}
-
-/** The index of the files in the system, all of which are root's no matter who built them */
-function writeIndex(): void {
-	const index = makeIndex(outdir + '/system');
-
-	for (const [path, stats] of Object.entries(index.entries)) {
-		stats.uid = stats.gid = 0;
-
-		// Web servers send what a link points to, so where it points has to be in a file
-		const file = outdir + '/system' + path;
-		if (!fs.lstatSync(file).isSymbolicLink()) continue;
-		const target = fs.readlinkSync(file);
-		fs.rmSync(file);
-		fs.writeFileSync(file, target);
-	}
-
-	fs.writeFileSync(outdir + '/index.json', JSON.stringify(index));
 }
 
 const isolation = {
@@ -504,14 +601,14 @@ const shared_config: BuildOptions = {
 
 const bin_config: BuildOptions = {
 	...shared_config,
-	outdir: outdir + '/system/bin',
+	outdir: system_bin,
 	packages: 'external',
 	entryPoints: ['src/bin/*.ts'],
 };
 
 const interpreter_config: BuildOptions = {
 	...shared_config,
-	outdir: outdir + '/system/bin',
+	outdir: system_bin,
 	define: { process: '{ "env": {} }' },
 	entryPoints: [{ in: 'src/lib/node/main.ts', out: 'node' }],
 };
@@ -536,26 +633,25 @@ const config: BuildOptions = {
 			name: 'build-system',
 			setup({ onStart }: PluginBuild): void | Promise<void> {
 				onStart(async () => {
-					fs.rmSync(outdir + '/system', { recursive: true, force: true });
+					fs.rmSync(system_root, { recursive: true, force: true });
+					fs.cpSync('system', system_root, { recursive: true, verbatimSymlinks: true });
+					fs.mkdirSync(system_bin, { recursive: true });
+					for (const [link, target] of Object.entries({ bin: 'usr/bin', sbin: 'usr/bin', lib: 'usr/lib', 'usr/sbin': 'bin' }))
+						fs.symlinkSync(target, join(system_root, link));
 
 					await build(bin_config);
-					for (const file of fs.readdirSync(bin_config.outdir!)) {
-						if (!file.endsWith('.js')) continue;
-						const p = join(bin_config.outdir!, file);
-						fs.chmodSync(p, fs.statSync(p).mode | 0o1111);
-						fs.renameSync(p, p.slice(0, -3));
-					}
 					await build(interpreter_config);
-					const node = join(interpreter_config.outdir!, 'node');
-					fs.chmodSync(node + '.js', 0o755);
-					fs.renameSync(node + '.js', node);
+					for (const file of fs.globSync(system_bin + '/*.js')) {
+						fs.chmodSync(file, 0o755);
+						fs.renameSync(file, file.slice(0, -3));
+					}
 
 					await installPrograms();
-					if (fs.existsSync('system')) fs.cpSync('system', 'build/system', { recursive: true, verbatimSymlinks: true });
+					writeOsRelease(system_root + '/etc/os-release');
 
-					writeOsRelease(outdir + '/system/etc/os-release');
-
-					writeIndex();
+					const archive = 'tmp/system.tar.gz';
+					await pack(system_root, archive);
+					publish({ system: archive, ...(with_systemd && { systemd: await getSystemd() }) });
 				});
 			},
 		},
@@ -565,6 +661,9 @@ const config: BuildOptions = {
 switch (command) {
 	case 'programs':
 		await getPrograms(names.length ? names : all_programs).catch(io.exit);
+		break;
+	case 'systemd':
+		await getSystemd().catch(io.exit);
 		break;
 	case 'watch': {
 		const ctx = await context(config);

@@ -1,0 +1,25 @@
+[Unit]
+Description=Console Shell
+After=systemd-user-sessions.service
+Before=getty.target
+
+[Service]
+ExecStart=-/usr/bin/bash --login -i
+WorkingDirectory=/root
+Environment=HOME=/root USER=root LOGNAME=root SHELL=/bin/bash
+Type=idle
+Restart=always
+RestartSec=0
+UtmpIdentifier=cons
+StandardInput=tty
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/console
+TTYReset=yes
+TTYVHangup=yes
+KillMode=process
+IgnoreSIGPIPE=no
+SendSIGHUP=yes
+
+[Install]
+WantedBy=getty.target

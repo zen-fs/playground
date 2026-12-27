@@ -3,5 +3,3 @@ tmp
 dist
 build
 *.tsbuildinfo
-system/bin
-system/lib

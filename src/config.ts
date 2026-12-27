@@ -7,6 +7,7 @@ import $ from 'jquery';
 import { randomHex, type Entries } from 'utilium';
 import { cloneTemplate } from 'utilium/dom';
 import { download, upload } from 'utilium/dom';
+import { hasArchive } from './system.js';
 
 export type HTMLAttributeName = 'id' | 'class' | 'style' | 'href' | 'src' | 'alt' | 'title' | 'placeholder';
 
@@ -263,11 +264,19 @@ function saveTable(table: string, noLocalStorage: boolean = false): void {
  */
 export const cmdline: string = new URLSearchParams(window.location.search).get('cmdline') ?? localStorage.cmdline ?? '';
 
+/** Whether to start the system with systemd, which is an archive of its own */
+export const with_systemd: boolean = 'systemd' in localStorage;
+
+const systemd_input = $<HTMLInputElement>('#config [name=systemd]').prop('checked', with_systemd);
+void hasArchive('systemd').then(is_available => systemd_input.prop('disabled', !is_available));
+
 const cmdline_input = $<HTMLInputElement>('#config [name=cmdline]').val(cmdline);
 
-// Nothing re-reads the command line once the kernel is up, so changing it means booting again
+// These are only used when booting
 $('#config .boot').on('click', () => {
 	localStorage.cmdline = cmdline_input.val();
+	if (systemd_input.prop('checked')) localStorage.systemd = 'true';
+	else localStorage.removeItem('systemd');
 
 	// A `?cmdline=` was for that boot only, so drop it and keep the rest of the query
 	const url = new URL(window.location.href);

@@ -102,6 +102,35 @@ dialog {
 	}
 }
 
+#loading {
+	z-index: 10;
+	position: fixed;
+	left: 50%;
+	bottom: 2em;
+	transform: translateX(-50%);
+	min-width: 20em;
+	max-width: calc(100% - 4em);
+	box-sizing: border-box;
+	padding: 1em;
+	border: var(--border-elevated);
+	border-radius: 0.5em;
+	background-color: var(--bg-menu);
+
+	.message {
+		margin: 0 0 0.5em;
+		font-variant-numeric: tabular-nums;
+	}
+
+	progress {
+		width: 100%;
+		accent-color: var(--fg-normal);
+	}
+
+	&.failed progress {
+		display: none;
+	}
+}
+
 .tab {
 	border: var(--border-accent);
 	border-radius: 1em;
@@ -154,7 +183,7 @@ dialog {
 			white-space: nowrap;
 		}
 
-		input {
+		input[type='text'] {
 			flex: 1;
 			min-width: 0;
 			font-family: monospace;

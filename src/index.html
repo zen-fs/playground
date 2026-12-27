@@ -15,6 +15,11 @@
 			<input id="location" value="/" placeholder="Path" />
 		</div>
 
+		<div id="loading" style="display: none">
+			<p class="message"></p>
+			<progress></progress>
+		</div>
+
 		<div id="config" class="tab">
 			<div class="top">
 				<p><strong>Configuration</strong></p>
@@ -24,6 +29,8 @@
 				<div class="cmdline">
 					<label for="cmdline">Kernel command line</label>
 					<input type="text" id="cmdline" name="cmdline" placeholder="init=/bin/sh quiet tty.probe=1" />
+					<input type="checkbox" id="systemd" name="systemd" />
+					<label for="systemd">Use systemd</label>
 					<button class="boot">Save &amp; reboot</button>
 				</div>
 			</div>

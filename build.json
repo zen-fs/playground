@@ -88,5 +88,88 @@
 				"sha256": "c3757a4e9033abcc9b68a567b9670c1a1e6c202034ddf31676a4363e8f84c714"
 			}
 		}
+	},
+	"systemd": {
+		"options": ["--prefix=/usr", "--libdir=lib", "--sbindir=bin", "--buildtype=release", "--auto-features=disabled"],
+		"projects": [
+			{
+				"name": "util-linux-2.42.4",
+				"url": "https://mirrors.edge.kernel.org/pub/linux/utils/util-linux/v2.42/util-linux-2.42.4.tar.xz",
+				"sha256": "fbd62a100ab7bb8746ba0661255c3c48185b1e9021507c624da01fbc696330ec",
+				"options": ["build-libmount=enabled", "build-libblkid=enabled", "program-tests=false"]
+			},
+			{
+				"name": "systemd",
+				"url": "https://github.com/james-pre/systemd.git",
+				"commit": "49a1636cc8565ce382904e07e5bbc232a8af2c08",
+				"options": [
+					"libc=musl",
+					"mode=release",
+					"libmount=enabled",
+					"split-bin=false",
+					"c_link_args=-Wl,-rpath,/usr/lib/systemd",
+					"tests=false",
+					"translations=false",
+					"efi=false",
+					"hwdb=false",
+					"gshadow=false",
+					"utmp=false",
+					"ldconfig=false",
+					"nss-myhostname=false",
+					"nss-systemd=false",
+					"logind=false",
+					"networkd=false",
+					"resolve=false",
+					"timesyncd=false",
+					"timedated=false",
+					"localed=false",
+					"hostnamed=false",
+					"machined=false",
+					"portabled=false",
+					"sysext=false",
+					"mountfsd=false",
+					"userdb=false",
+					"nsresourced=false",
+					"homed=false",
+					"oomd=false",
+					"importd=false",
+					"firstboot=false",
+					"hibernate=false",
+					"storagetm=false",
+					"quotacheck=false",
+					"backlight=false",
+					"rfkill=false",
+					"pstore=false",
+					"coredump=false",
+					"binfmt=false",
+					"vconsole=false",
+					"kernel-install=false",
+					"xdg-autostart=false",
+					"environment-d=false",
+					"smack=false",
+					"ima=false",
+					"ipe=false",
+					"man=disabled",
+					"html=disabled"
+				]
+			}
+		],
+		"exclude": [
+			"usr/include",
+			"usr/share/doc",
+			"usr/share/bash-completion",
+			"usr/share/zsh",
+			"usr/share/pkgconfig",
+			"usr/lib/pkgconfig",
+			"usr/lib/*.a",
+			"usr/lib/rpm",
+			"usr/lib/libsystemd.so*",
+			"usr/lib/libudev.so*",
+			"var/log/README",
+			"etc/X11",
+			"etc/xdg",
+			"etc/ssh",
+			"etc/init.d"
+		]
 	}
 }
