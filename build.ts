@@ -161,7 +161,9 @@ for argument; do
 		-c|-E|-S|-fsyntax-only) all= link= ;;
 		-shared) link="$all ${linker_options.shared}" ;;
 		-static) link="$all ${linker_options.static}" ;;
-		-Wl,--start-group|-Wl,--end-group) continue ;;
+		-Wl,-rpath,*) argument=-Wl,--rpath=\${argument#-Wl,-rpath,} ;;
+		-Wl,-soname,*) argument=-Wl,--soname=\${argument#-Wl,-soname,} ;;
+		-Wl,--start-group|-Wl,--end-group|-Wl,--version-script=*|-Wl,-rpath-link,*) continue ;;
 	esac
 	set -- "$@" "$argument"
 done
@@ -288,10 +290,29 @@ interface Conversion {
 	converted: string;
 }
 
-/** What else a module imports that can end up in one of the {@link suspending_calls}, which is any function of another library */
-function suspending_imports(module: WebAssembly.Module): string[] {
-	const libc = new WebAssembly.Module(fs.readFileSync(libc_path));
-	const harmless = new Set(WebAssembly.Module.exports(libc).map(({ name }) => name)).difference(new Set(musl.suspending));
+/** What the C library has that can end up in one of the {@link suspending_calls}, on its own or in something that is given to it */
+async function suspending_functions(): Promise<string[]> {
+	const options = ['asyncify-verbose', 'asyncify-ignore-indirect', 'asyncify-imports@' + suspending_calls.join(',')].map(option => '--pass-arg=' + option);
+	const { stdout } = await promisify(execFile)('node_modules/.bin/wasm-opt', [...wasm_features, '--asyncify', ...options, '--print', libc_path, '-o', '/dev/null'], {
+		maxBuffer: Infinity,
+	});
+
+	// A function can have several names
+	const suspending = new Set(Array.from(stdout.matchAll(/^\[asyncify\] (\S+) can change the state/gm), ([, name]) => '$' + name));
+	const exported = Array.from(stdout.matchAll(/^ \(export "([^"]+)" \(func (\S+)\)\)/gm), ([, name, func]) => ({ name, func }));
+	return [...musl.with_callbacks, ...exported.filter(({ func }) => suspending.has(func)).map(({ name }) => name)];
+}
+
+const exports_of = (module: WebAssembly.Module): Set<string> => new Set(WebAssembly.Module.exports(module).map(({ name }) => name));
+
+/**
+ * What else a module imports that can end up in one of the {@link suspending_calls}, which is any function of another library.
+ * Weak functions are imported by the module that defines them as well.
+ */
+async function suspending_imports(module: WebAssembly.Module): Promise<string[]> {
+	const libc = exports_of(new WebAssembly.Module(fs.readFileSync(libc_path)));
+	const harmless = libc.difference(new Set(await suspending_functions())).union(exports_of(module));
+
 	return WebAssembly.Module.imports(module)
 		.filter(({ module, kind, name }) => module == 'env' && kind == 'function' && !harmless.has(name))
 		.map(({ name }) => 'env.' + name);
@@ -303,7 +324,7 @@ async function convertProgram({ original, converted }: Conversion): Promise<io.j
 	try {
 		const module = new WebAssembly.Module(fs.readFileSync(original));
 		const is_linked = WebAssembly.Module.imports(module).some(({ kind }) => kind == 'memory');
-		const suspending = [...suspending_calls, ...(is_linked ? suspending_imports(module) : [])];
+		const suspending = [...suspending_calls, ...(is_linked ? await suspending_imports(module) : [])];
 		await promisify(execFile)('node_modules/.bin/wasm-opt', [...wasm_opt_arguments(is_linked, suspending), original, '-o', unfinished]);
 	} catch (error) {
 		return { status: 'failed', text: io.errorText(error) };
@@ -515,7 +536,7 @@ const config: BuildOptions = {
 			name: 'build-system',
 			setup({ onStart }: PluginBuild): void | Promise<void> {
 				onStart(async () => {
-					fs.rmSync(bin_config.outdir!, { recursive: true, force: true });
+					fs.rmSync(outdir + '/system', { recursive: true, force: true });
 
 					await build(bin_config);
 					for (const file of fs.readdirSync(bin_config.outdir!)) {

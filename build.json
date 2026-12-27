@@ -1,39 +1,29 @@
 {
 	"musl": {
 		"url": "https://github.com/james-pre/wali-musl-libc.git",
-		"commit": "00a57e07231cba3ff2528a2c25848631492a1353",
-		"suspending": [
-			"_Fork",
+		"commit": "70bb5ca47c6a616d0e139e4c1ae404ce4a9449b6",
+		"with_callbacks": [
 			"bsearch",
 			"call_once",
-			"daemon",
 			"dl_iterate_phdr",
 			"dlopen",
 			"exit",
-			"fork",
-			"forkpty",
 			"ftw",
 			"glob",
 			"lfind",
 			"lsearch",
 			"nftw",
 			"pclose",
-			"popen",
-			"posix_spawn",
-			"posix_spawnp",
 			"pthread_once",
 			"qsort",
 			"qsort_r",
 			"quick_exit",
 			"scandir",
-			"system",
 			"tdelete",
 			"tdestroy",
 			"tfind",
 			"tsearch",
-			"twalk",
-			"vfork",
-			"wordexp"
+			"twalk"
 		]
 	},
 	"toolchain": {
