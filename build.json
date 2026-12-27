@@ -96,7 +96,7 @@
 				"name": "util-linux-2.42.4",
 				"url": "https://mirrors.edge.kernel.org/pub/linux/utils/util-linux/v2.42/util-linux-2.42.4.tar.xz",
 				"sha256": "fbd62a100ab7bb8746ba0661255c3c48185b1e9021507c624da01fbc696330ec",
-				"options": ["build-libmount=enabled", "build-libblkid=enabled", "program-tests=false"]
+				"options": ["build-libmount=enabled", "build-libblkid=enabled", "build-libsmartcols=enabled", "build-mount=enabled", "program-tests=false"]
 			},
 			{
 				"name": "systemd",
