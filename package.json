@@ -35,7 +35,7 @@
 		"@zenfs/archives": "^1.8.0",
 		"@zenfs/core": "^3.1.2",
 		"@zenfs/dom": "^1.4.0",
-		"@zenfs/linux": "^0.14.2",
+		"@zenfs/linux": "^0.15.0",
 		"@zenfs/streams": "^1.0.0",
 		"eventemitter3": "^5.0.4",
 		"jquery": "^4.0.0",

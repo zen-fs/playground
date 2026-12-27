@@ -4,7 +4,7 @@ import './styles.css';
 import { fs, mount, umount } from '@zenfs/core';
 import { defaultContext } from '@zenfs/core/internal/contexts.js';
 import { isAbsolute } from '@zenfs/core/path';
-import { init } from '@zenfs/linux';
+import { init, machine_ops } from '@zenfs/linux';
 import $ from 'jquery';
 import { openPath, switchTab } from './common.js';
 import { cmdline, with_systemd } from './config.js';
@@ -47,6 +47,8 @@ log.configure({
 const system = await loadSystem(with_systemd ? ['system', 'systemd'] : ['system']);
 await umount('/');
 mount('/', system);
+
+machine_ops.restart = () => window.location.reload();
 
 await init({
 	env: {
