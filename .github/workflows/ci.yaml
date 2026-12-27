@@ -39,7 +39,7 @@ jobs:
               uses: actions/cache@v6
               with:
                   path: tmp/wali
-                  key: wali-${{ hashFiles('build.ts', 'programs/**', 'wali_precomiled.json', 'node_modules/binaryen/package.json') }}
+                  key: wali-${{ hashFiles('build.ts', 'build.json', 'node_modules/binaryen/package.json') }}
                   restore-keys: wali-
 
             - name: Build

@@ -1,35 +1,243 @@
 #!/usr/bin/env node
 import { build, context, type BuildOptions, type PluginBuild } from 'esbuild';
-import { execFile, spawnSync } from 'node:child_process';
+import * as io from 'ioium/node';
+import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import * as fs from 'node:fs';
 import { createServer, request } from 'node:http';
-import { join } from 'node:path/posix';
+import { availableParallelism } from 'node:os';
+import { basename, join, resolve } from 'node:path/posix';
 import { parseArgs, promisify } from 'node:util';
 import makeIndex from '@zenfs/devel/make_index';
+import build_data from './build.json' with { type: 'json' };
 import binaryen from './node_modules/binaryen/package.json' with { type: 'json' };
-import wali_precompiled from './wali_precomiled.json' with { type: 'json' };
 
 const {
-	values: { mode = 'build', port = '8000' },
-	positionals: [command],
+	values: { port, verbose, help },
+	positionals: [command = 'build', ...names],
 } = parseArgs({
 	options: {
-		mode: { short: 'm', type: 'string', default: 'build' },
 		port: { short: 'p', type: 'string', default: '8000' },
+		verbose: { short: 'v', type: 'boolean', default: false },
+		help: { short: 'h', type: 'boolean', default: false },
 	},
-	strict: false,
 	allowPositionals: true,
 });
 
+if (help) {
+	console.log(`Usage: node build.ts [command] [options]
+
+Commands:
+  build               Build everything into build/, which is the default
+  watch               Build again when something changes
+  dev                 Do that and start a server
+  programs [name...]  Only build and convert programs
+
+Options:
+  -p, --port <port>   What the server listens on, 8000 by default
+  -v, --verbose       Show the output of every command, instead of the end of it when one fails
+  -h, --help          Show this`);
+	process.exit();
+}
+
 const outdir = 'build';
 
-const devPort = Number(port) || 8000;
+interface Source {
+	name: string;
+	url: string;
+	sha256: string;
+}
+
+/** A program that is built from source, which has to use `configure` */
+interface Program extends Source {
+	/** Files that are numbered from 1 with three digits at the end of `url` */
+	patches?: { url: string; count: number; sha256: string };
+	configure: string[];
+	/** What `configure` would find out by running programs */
+	environment?: Record<string, string>;
+	make?: string[];
+	/** Where the program is after building it */
+	output: string;
+	/** A file with the names in quotes that the program should have links from */
+	links?: string;
+	/** What to do before Asyncify */
+	passes?: string[];
+}
+
+const { musl, toolchain, precompiled } = build_data;
+const built_programs: Record<string, Program> = build_data.programs;
 
 function digest(...parts: (string | Uint8Array)[]): string {
 	const hash = createHash('sha256');
 	for (const part of parts) hash.update(part);
 	return hash.digest('hex');
+}
+
+/** Everything that programs are built with, which stays there to be used again */
+const build_root = resolve('tmp/programs');
+const build_log = join(build_root, 'build.log');
+const sysroot = join(build_root, 'sysroot');
+
+const target = 'wasm32-unknown-linux-muslwali';
+
+const compiler_options = `--no-default-config --target=${target} -pthread -matomics -mbulk-memory`;
+const linker_options = '-Wl,--shared-memory,--export-memory,--max-memory=2147483648,-z,stack-size=1048576';
+const musl_options = { ARCH: 'wasm32', SHARED_LIBS: '', CPPFLAGS: '-D__wali_printscan_enable_long_double' };
+
+/** Run a command that has a lot of output */
+async function run(cwd: string, command: string, args: string[], environment?: Record<string, string>): Promise<void> {
+	const log = fs.openSync(build_log, 'a');
+	const start = fs.fstatSync(log).size;
+
+	try {
+		const output = verbose ? 'inherit' : log;
+		const child = spawn(command, args, { cwd, env: { ...process.env, ...environment }, stdio: ['ignore', output, output] });
+		const [code] = await once(child, 'close');
+		if (!code) return;
+
+		const text = fs.readFileSync(build_log).subarray(start).toString().slice(-3000);
+		throw new Error(`${command} failed${text && `, see ${build_log}:\n${text}`}`);
+	} finally {
+		fs.closeSync(log);
+	}
+}
+
+/** Say what is going on, without mixing that with the output of commands */
+async function step<T>(label: string, action: () => Promise<T>): Promise<T> {
+	if (!verbose) return io.track(label, action());
+	io.info(label);
+	return await action();
+}
+
+/** Download the parts of a file, unless it is already there */
+async function download(name: string, urls: string[], sha256: string, path: string): Promise<void> {
+	if (fs.existsSync(path)) return;
+
+	await step('Downloading ' + name, async () => {
+		const parts = await Promise.all(
+			urls.map(async url => {
+				const response = await fetch(url);
+				if (!response.ok) throw new Error(`${url} gave ${response.status} ${response.statusText}`);
+				return await response.bytes();
+			})
+		);
+
+		const data = Buffer.concat(parts);
+		const actual = digest(data);
+		if (actual != sha256) throw new Error(`Expected ${name} to have the sha256 ${sha256}, not ${actual}`);
+		fs.writeFileSync(path, data);
+	});
+}
+
+/** Get a new copy of some sources @returns where they are */
+async function unpack({ name, url, sha256 }: Source): Promise<string> {
+	const archive = join(build_root, basename(url));
+	await download(name, [url], sha256, archive);
+
+	const directory = join(build_root, name);
+	await step('Unpacking ' + name, async () => {
+		fs.rmSync(directory, { recursive: true, force: true });
+		await run(build_root, 'tar', ['xf', archive]);
+	});
+	return directory;
+}
+
+/** A script that compiles for the right target, and only has options for the linker when it links */
+function compiler_script(clang: string): string {
+	return `#!/bin/sh
+link="-L${sysroot}/lib ${linker_options}"
+for argument; do
+	shift
+	case "$argument" in
+		-c|-E|-S|-fsyntax-only) link= ;;
+		-Wl,--start-group|-Wl,--end-group) continue ;;
+	esac
+	set -- "$@" "$argument"
+done
+exec "${clang}" ${compiler_options} --sysroot="${sysroot}" -idirafter "${build_root}/headers" $link "$@"
+`;
+}
+
+async function buildToolchain(): Promise<void> {
+	const tools = join(build_root, 'toolchain');
+	fs.writeFileSync(join(build_root, 'cc'), compiler_script(tools + '/clang'), { mode: 0o755 });
+	if (fs.existsSync(tools)) return;
+
+	const directory = await unpack(toolchain);
+	const [runtime] = fs.globSync(join(directory, 'lib/clang/*/lib'));
+	fs.symlinkSync('wasm32-unknown-wasip1-threads', join(runtime, target));
+
+	// The headers of the kernel, without the ones of the host's C library
+	const asm = ['/usr/include/asm', ...fs.globSync('/usr/include/*-linux-gnu/asm')].find(path => fs.existsSync(path));
+	if (!asm) throw new Error('The Linux headers are missing');
+	const headers = join(build_root, 'headers');
+	fs.rmSync(headers, { recursive: true, force: true });
+	fs.mkdirSync(headers);
+	for (const [name, path] of Object.entries({ linux: '/usr/include/linux', 'asm-generic': '/usr/include/asm-generic', asm })) fs.symlinkSync(path, join(headers, name));
+
+	fs.symlinkSync(join(directory, 'bin'), tools);
+}
+
+async function buildMusl(): Promise<void> {
+	const built = join(sysroot, 'commit');
+	if (fs.existsSync(built) && fs.readFileSync(built, 'utf8') == musl.commit) return;
+
+	const directory = join(build_root, 'musl');
+	await step('Cloning musl', async () => {
+		fs.rmSync(directory, { recursive: true, force: true });
+		await run(build_root, 'git', ['init', '-q', directory]);
+		await run(directory, 'git', ['fetch', '-q', '--depth', '1', musl.url, musl.commit]);
+		await run(directory, 'git', ['checkout', '-q', 'FETCH_HEAD']);
+	});
+
+	const tools = join(build_root, 'toolchain');
+	const options = {
+		...musl_options,
+		CC: tools + '/clang --no-default-config',
+		AR: tools + '/llvm-ar',
+		RANLIB: tools + '/llvm-ranlib',
+		prefix: sysroot,
+		bindir: sysroot + '/bin',
+	};
+	const lines = Object.entries(options).map(([name, value]) => `${name} = ${value}\n`);
+	fs.writeFileSync(join(directory, 'config.mak'), lines.join(''));
+
+	await step('Building musl', async () => {
+		fs.rmSync(sysroot, { recursive: true, force: true });
+		await run(directory, 'make', ['-j' + availableParallelism(), 'install']);
+	});
+
+	// Where clang looks for them
+	const objects = join(sysroot, 'lib/wasm32-linux-muslwali');
+	fs.mkdirSync(objects);
+	for (const name of fs.globSync('*.o', { cwd: join(sysroot, 'lib') })) fs.copyFileSync(join(sysroot, 'lib', name), join(objects, name));
+	fs.writeFileSync(built, musl.commit);
+}
+
+/** @returns where the program is, before it is converted */
+async function buildProgram(program: Program): Promise<string> {
+	const { name, patches, configure, environment, make = [], output } = program;
+	const source = await unpack(program);
+
+	if (patches) {
+		const file = join(build_root, `${name}-patches-${patches.count}`);
+		const urls = Array.from({ length: patches.count }, (_, i) => patches.url + String(i + 1).padStart(3, '0'));
+		await download(`patches for ${name}`, urls, patches.sha256, file);
+		await step('Patching ' + name, () => run(source, 'patch', ['--silent', '--strip=0', '--input', file]));
+	}
+
+	const directory = join(source, 'build');
+	fs.mkdirSync(directory);
+
+	const options = [
+		...['--host=wasm32-unknown-linux-musl', '--disable-nls', `CC=${build_root}/cc`],
+		...[`AR=${build_root}/toolchain/llvm-ar`, `RANLIB=${build_root}/toolchain/llvm-ranlib`],
+		...configure,
+	];
+	await step('Configuring ' + name, () => run(directory, '../configure', options, environment));
+	await step('Building ' + name, () => run(directory, 'make', ['-j' + availableParallelism(), ...make], environment));
+	return join(directory, output);
 }
 
 /** Everything the programs use, since `--all-features` includes some that browsers don't have */
@@ -43,116 +251,112 @@ const keep_handlers = '--skip-pass=remove-unused-module-elements';
 
 const cache = 'tmp/wali';
 
-/** What is built from source, by `programs/build.sh` */
-const built_programs = [
-	// Bash calls functions through pointers of other types
-	{ name: 'bash', passes: ['--fpcast-emu'] },
-	{ name: 'coreutils', passes: [] },
-];
-
-const source_digest = digest(
-	...fs
-		.globSync('programs/**/*.{sh,patch}')
-		.sort()
-		.map(path => fs.readFileSync(path))
-);
-
-/** Where a converted program goes. The digest changes along with anything that it is made from. */
-function converted_path(name: string, passes: string[], source: string): string {
-	return join(cache, `${name}-${digest(source, binaryen.version, ...wasm_opt_arguments(passes))}.wasm`);
-}
-
-function wasm_opt_arguments(passes: string[]): string[] {
+function wasm_opt_arguments(passes: string[] = []): string[] {
 	// Asyncify is a lot slower when the program isn't optimized before it
 	return [...wasm_features, keep_handlers, ...passes, '-O2', ...asyncify, '-O2'];
 }
 
+/** Where a converted program goes. The digest changes along with anything that it is made from. */
+function converted_path(name: string, source: string, passes?: string[]): string {
+	return join(cache, `${name}-${digest(source, binaryen.version, ...wasm_opt_arguments(passes))}.wasm`);
+}
+
+interface Conversion {
+	name: string;
+	passes?: string[];
+	original: string;
+	converted: string;
+}
+
 /** Convert a program with Binaryen, which can take more than a minute */
-async function convertProgram(name: string, passes: string[], original: string, converted: string): Promise<void> {
-	console.log('converting', name);
-	const start = Date.now();
+async function convertProgram({ passes, original, converted }: Conversion): Promise<io.jobs.JobResult> {
 	const unfinished = converted + '.unfinished';
-	await promisify(execFile)('node_modules/.bin/wasm-opt', [...wasm_opt_arguments(passes), original, '-o', unfinished]);
+	try {
+		await promisify(execFile)('node_modules/.bin/wasm-opt', [...wasm_opt_arguments(passes), original, '-o', unfinished]);
+	} catch (error) {
+		return { status: 'failed', text: io.errorText(error) };
+	}
 	fs.renameSync(unfinished, converted);
-	console.log(`converted ${name} in ${Math.round((Date.now() - start) / 1000)} s (${(fs.statSync(converted).size / 1048576).toFixed(1)} MB)`);
+	return { status: 'succeeded', text: `${(fs.statSync(converted).size / 1048576).toFixed(1)} MB` };
 }
 
-/** @returns where the result is */
-async function getPrecompiledProgram({ name, path, sha256 }: (typeof wali_precompiled.programs)[number]): Promise<string> {
-	const converted = converted_path(name, [], sha256);
-	if (fs.existsSync(converted)) return converted;
+/**
+ * Get programs that are ready to run. What isn't in the cache yet is built one after the other, since they share a C library.
+ * @returns where they are, by name
+ */
+async function getPrograms(names: string[]): Promise<Map<string, string>> {
+	const unknown = names.find(name => !(name in built_programs) && !(name in precompiled.programs));
+	if (unknown) throw new Error('Unknown program: ' + unknown);
 
-	const url = `https://raw.githubusercontent.com/Wasm-Thin-Kernel-Interfaces/WALI/${wali_precompiled.ref}/${path}`;
-	console.log('downloading precompiled', name);
+	fs.mkdirSync(cache, { recursive: true });
+	fs.mkdirSync(build_root, { recursive: true });
+	fs.rmSync(build_log, { force: true });
 
-	const response = await fetch(url);
-	if (!response.ok) throw new Error(`${url} gave ${response.status} ${response.statusText}`);
+	const programs = new Map<string, string>();
+	const conversions: Conversion[] = [];
 
-	const data = await response.bytes();
-	const got = digest(data);
-	if (got != sha256) throw new Error(`expected sha256 ${sha256}, got ${got}`);
+	for (const name of names) {
+		if (!(name in built_programs)) continue;
+		const program = built_programs[name];
+		const { passes, links } = program;
+		const source = JSON.stringify([musl.commit, toolchain.sha256, compiler_options, linker_options, musl_options, program]);
+		const converted = converted_path(name, source, passes);
+		programs.set(name, converted);
+		if (fs.existsSync(converted)) continue;
 
-	const original = join(cache, name + '.wasm');
-	fs.writeFileSync(original, data);
-	await convertProgram(name, [], original, converted);
-	fs.rmSync(original);
-	return converted;
-}
+		await buildToolchain();
+		await buildMusl();
+		conversions.push({ name, passes, original: await buildProgram(program), converted });
 
-/** Build the programs that aren't in the cache yet, one after the other since they share a C library */
-async function buildPrograms(): Promise<string[]> {
-	const directory = 'tmp/programs';
-	const programs = built_programs.map(({ name, passes }) => ({ name, passes, converted: converted_path(name, passes, source_digest) }));
-	const missing = programs.filter(({ converted }) => !fs.existsSync(converted));
-
-	if (missing.length) {
-		const names = missing.map(({ name }) => name);
-		console.log('building', names.join(', '));
-		const log = fs.openSync('tmp/programs.log', 'w');
-		const { status } = spawnSync('programs/build.sh', [directory, ...names], { stdio: ['ignore', log, log] });
-		fs.closeSync(log);
-		if (status) throw new Error(`programs/build.sh failed, see tmp/programs.log:\n${fs.readFileSync('tmp/programs.log', 'utf8').slice(-2000)}`);
+		if (!links) continue;
+		const quoted = fs.readFileSync(join(build_root, program.name, 'build', links), 'utf8').matchAll(/"([^"]+)"/g);
+		const targets = Array.from(quoted, ([, link]) => link).filter(link => link != name);
+		fs.writeFileSync(converted + '.links', targets.join('\n'));
 	}
 
-	await Promise.all(
-		missing.map(async ({ name, passes, converted }) => {
-			const links = join(directory, name + '.links');
-			if (fs.existsSync(links)) fs.copyFileSync(links, converted + '.links');
-			await convertProgram(name, passes, join(directory, name + '.wasm'), converted);
-		})
-	);
+	for (const [name, { path, sha256 }] of Object.entries(precompiled.programs)) {
+		if (!names.includes(name)) continue;
+		const converted = converted_path(name, sha256);
+		programs.set(name, converted);
+		if (fs.existsSync(converted)) continue;
 
-	return programs.map(({ converted }) => converted);
+		const original = join(build_root, name + '.wasm');
+		await download(name, [precompiled.url + path], sha256, original);
+		conversions.push({ name, original, converted });
+	}
+
+	if (conversions.length) {
+		const { failed } = await io.jobs.runWithData(
+			{ concurrency: availableParallelism(), jobStartText: 'converting', name: ({ name }: Conversion) => name, run: convertProgram },
+			conversions
+		);
+		if (failed) throw new Error('Some programs could not be converted');
+	}
+
+	return programs;
 }
 
-async function getPrograms(into: string = 'system/bin'): Promise<void> {
-	fs.mkdirSync(cache, { recursive: true });
+const all_programs = [...Object.keys(built_programs), ...Object.keys(precompiled.programs)];
+
+async function installPrograms(into: string = 'system/bin'): Promise<void> {
+	const programs = await getPrograms(all_programs);
 	fs.rmSync(into, { recursive: true, force: true });
 	fs.mkdirSync(into, { recursive: true });
 
-	const built = await buildPrograms();
-	const precompiled = await Promise.all(wali_precompiled.programs.map(getPrecompiledProgram));
-
-	for (const [i, { name }] of [...built_programs, ...wali_precompiled.programs].entries()) {
-		const converted = [...built, ...precompiled][i];
-		const target = join(into, name);
-		fs.copyFileSync(converted, target);
-		fs.chmodSync(target, 0o755);
+	for (const [name, converted] of programs) {
+		const path = join(into, name);
+		fs.copyFileSync(converted, path);
+		fs.chmodSync(path, 0o755);
 
 		if (!fs.existsSync(converted + '.links')) continue;
-		for (const link of fs
-			.readFileSync(converted + '.links', 'utf8')
-			.trim()
-			.split('\n'))
-			fs.symlinkSync(name, join(into, link));
+		for (const link of fs.readFileSync(converted + '.links', 'utf8').split('\n')) fs.symlinkSync(name, join(into, link));
 	}
 
 	fs.symlinkSync('bash', join(into, 'sh'));
 }
 
 /**
- * `/etc/os-release`, generated so the version in it is the kernel emulation that is actually
- * installed — a static file would go stale the moment `@zenfs/linux` is updated.
+ * `/etc/os-release`, generated so the version in it is the kernel emulation that is actually installed.
  */
 function writeOsRelease(target: string): void {
 	const { version } = JSON.parse(fs.readFileSync('node_modules/@zenfs/linux/package.json', 'utf8')) as { version: string };
@@ -191,11 +395,6 @@ function writeIndex(): void {
 	}
 
 	fs.writeFileSync(outdir + '/index.json', JSON.stringify(index));
-}
-
-if (command === 'get-wasm') {
-	await getPrograms();
-	process.exit(0);
 }
 
 const isolation = {
@@ -287,7 +486,7 @@ const config: BuildOptions = {
 					fs.chmodSync(node + '.js', 0o755);
 					fs.renameSync(node + '.js', node);
 
-					await getPrograms();
+					await installPrograms();
 					if (fs.existsSync('system')) fs.cpSync('system', 'build/system', { recursive: true, verbatimSymlinks: true });
 
 					writeOsRelease(outdir + '/system/etc/os-release');
@@ -299,7 +498,10 @@ const config: BuildOptions = {
 	],
 };
 
-switch (mode) {
+switch (command) {
+	case 'programs':
+		await getPrograms(names.length ? names : all_programs).catch(io.exit);
+		break;
 	case 'watch': {
 		const ctx = await context(config);
 		console.log('Watching for changes...');
@@ -322,11 +524,14 @@ switch (mode) {
 			req.pipe(proxied, { end: true });
 		});
 
-		await new Promise<void>(resolve => server.listen(devPort, resolve));
-		console.log(`Development server started: http://localhost:${devPort}`);
+		server.listen(Number(port));
+		await once(server, 'listening');
+		console.log(`Development server started: http://localhost:${port}`);
 		break;
 	}
 	case 'build':
-	default:
 		await build(config);
+		break;
+	default:
+		io.exit('Unknown command: ' + command);
 }

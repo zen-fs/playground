@@ -1,0 +1,70 @@
+{
+	"musl": {
+		"url": "https://github.com/james-pre/wali-musl-libc.git",
+		"commit": "3af01d846ee6a036d29a5e3b7161581ef1d5afe5"
+	},
+	"toolchain": {
+		"name": "wasi-sdk-35.0-x86_64-linux",
+		"url": "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-x86_64-linux.tar.gz",
+		"sha256": "92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72"
+	},
+	"programs": {
+		"bash": {
+			"name": "bash-5.3",
+			"url": "https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz",
+			"sha256": "0d5cd86965f869a26cf64f4b71be7b96f90a3ba8b3d74e27e8e9d9d5550f31ba",
+			"patches": {
+				"url": "https://ftp.gnu.org/gnu/bash/bash-5.3-patches/bash53-",
+				"count": 20,
+				"sha256": "67aa3c11559c91dde818a8466a6a0b312de5f42b0c3f6b90cdd61ec4b7c8fd4d"
+			},
+			"configure": ["CFLAGS=-O2 -std=gnu17", "CC_FOR_BUILD=gcc -std=gnu17", "--without-bash-malloc"],
+			"environment": {
+				"bash_cv_dev_fd": "standard",
+				"bash_cv_dev_stdin": "present",
+				"bash_cv_func_snprintf": "yes",
+				"bash_cv_func_vsnprintf": "yes",
+				"bash_cv_getcwd_malloc": "yes",
+				"bash_cv_job_control_missing": "present",
+				"bash_cv_printf_a_format": "yes",
+				"bash_cv_sys_named_pipes": "present",
+				"bash_cv_unusable_rtsigs": "no"
+			},
+			"output": "bash",
+			"passes": ["--fpcast-emu"]
+		},
+		"coreutils": {
+			"name": "coreutils-9.13",
+			"url": "https://ftp.gnu.org/gnu/coreutils/coreutils-9.13.tar.xz",
+			"sha256": "10eecd69e248a3c78c8103acbedb28eaa40e8d411f0f2bc779ba1c016daa78f9",
+			"configure": [
+				"CFLAGS=-O2 -Wno-format",
+				"--enable-single-binary=symlinks",
+				"--without-selinux",
+				"--disable-libcap",
+				"--without-openssl",
+				"--enable-no-install-program=stdbuf"
+			],
+			"make": ["MAKEINFO=true", "man1_MANS="],
+			"output": "src/coreutils",
+			"links": "src/coreutils.h"
+		}
+	},
+	"precompiled": {
+		"url": "https://raw.githubusercontent.com/Wasm-Thin-Kernel-Interfaces/WALI/b197c026966b6e0739ed7be989b46d810bae9645/sample-apps/",
+		"programs": {
+			"lua": {
+				"path": "lua/lua.wasm",
+				"sha256": "e7192d2e5afeb7a2a6d67d08de6cd692390b64619c8c822ae81c5b1016be7602"
+			},
+			"sqlite3": {
+				"path": "sqlite/sqlite3.wasm",
+				"sha256": "4f2e51792a1a4c5f1f17776e063958608c7813bb8b60844b9393bc617094f624"
+			},
+			"vim": {
+				"path": "vim/vim.wasm",
+				"sha256": "c3757a4e9033abcc9b68a567b9670c1a1e6c202034ddf31676a4363e8f84c714"
+			}
+		}
+	}
+}

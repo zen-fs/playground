@@ -8,9 +8,9 @@
 		"format": "prettier --write .",
 		"format:check": "prettier --check .",
 		"lint": "tsc -p tsconfig.json --noEmit && eslint src",
-		"build:precompiled": "node build.ts get-wasm",
+		"build:programs": "node build.ts programs",
 		"build": "node build.ts",
-		"dev": "node build.ts -m dev"
+		"dev": "node build.ts dev"
 	},
 	"repository": {
 		"type": "git",
@@ -50,6 +50,7 @@
 		"binaryen": "^134.0.0",
 		"esbuild": "^0.28.0",
 		"eslint": "^10.1.0",
+		"ioium": "^1.12.1",
 		"prettier": "^3.3.3",
 		"typescript": "^6.0.0"
 	},
