@@ -36,7 +36,7 @@ function digest(...parts: (string | Uint8Array)[]): string {
 const wasm_features = ['threads', 'bulk-memory', 'mutable-globals', 'sign-ext', 'nontrapping-float-to-int'].map(name => '--enable-' + name);
 
 /** Makes `fork` and `setjmp` work, by letting programs leave their call stack and come back to it */
-const asyncify = ['--asyncify', '--pass-arg=asyncify-imports@wali.SYS_fork,wali.setjmp,wali.sigsetjmp'];
+const asyncify = ['--asyncify', '--pass-arg=asyncify-imports@wali.SYS_fork,wali.SYS_clone,wali.SYS_clone3,wali.setjmp,wali.sigsetjmp'];
 
 /** Signal handlers look unused, since nothing in the program calls them */
 const keep_handlers = '--skip-pass=remove-unused-module-elements';
@@ -259,8 +259,8 @@ const config: BuildOptions = {
 		{ in: 'src/index.ts', out: 'index' },
 		{ in: 'src/index.html', out: 'index' },
 		{ in: 'src/styles.css', out: 'styles' },
-		// The kernel starts threads with this, and looks for it next to the script it is in
 		{ in: '@zenfs/linux/arch/wasm32/wasm_entry', out: 'wasm_entry' },
+		{ in: '@zenfs/linux/sound/webaudio/pcm_worklet', out: 'pcm_worklet' },
 	],
 	outdir,
 	loader: { '.html': 'copy' },
