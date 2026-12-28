@@ -78,4 +78,4 @@ content.on('keydown', e => {
 });
 
 $('#editor button.save').on('click', () => void save());
-$('#editor button.reload').on('click', () => void reload());
+$('#editor button.reload').on('click', () => reload());

@@ -7,7 +7,7 @@
 	"scripts": {
 		"format": "prettier --write .",
 		"format:check": "prettier --check .",
-		"lint": "tsc -p tsconfig.json --noEmit && eslint src",
+		"lint": "tsc -p tsconfig.json --noEmit && oxlint src",
 		"build:programs": "node build.ts programs",
 		"build": "node build.ts",
 		"dev": "node build.ts dev"
@@ -46,13 +46,14 @@
 	},
 	"devDependencies": {
 		"@types/node": "^26.0.0",
-		"@zenfs/devel": "^2.0.1",
+		"@zenfs/devel": "^3.0.0",
 		"binaryen": "^134.0.0",
 		"esbuild": "^0.28.0",
-		"eslint": "^10.1.0",
 		"ioium": "^1.12.1",
+		"oxlint": "^1.100.0",
+		"oxlint-tsgolint": "^7.1.2000",
 		"prettier": "^3.3.3",
-		"typescript": "^6.0.0"
+		"typescript": "^7.1.2"
 	},
 	"prettier": {
 		"singleQuote": true,

@@ -11,10 +11,10 @@ export interface SocketEvents {
 	error: (error: Error) => void;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging
+// oxlint-disable-next-line typescript/no-unsafe-declaration-merging
 export interface Socket extends Omit<net.Socket, keyof EventEmitter<SocketEvents>> {}
 
-// eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging
+// oxlint-disable-next-line typescript/no-unsafe-declaration-merging
 export class Socket extends EventEmitter<SocketEvents> {
 	public constructor(public readonly fd: number) {
 		super();

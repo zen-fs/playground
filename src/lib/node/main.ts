@@ -85,6 +85,7 @@ try {
 	await compartment.import(esm.normalize(program));
 
 	while (esm.handles.size) {
+		// oxlint-disable-next-line unicorn/no-useless-spread
 		for (const handle of [...esm.handles]) {
 			handle();
 			await new Promise(resolve => setTimeout(resolve, 0));

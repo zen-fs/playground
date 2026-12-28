@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
+/* oxlint-disable typescript/no-explicit-any */
 import type { Console as NodeConsole } from 'node:console';
 import type { WriteStream } from './tty.js';
 import type { InspectOptions } from './util.js';

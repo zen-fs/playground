@@ -1,0 +1,12 @@
+{
+	"$schema": "./node_modules/oxlint/configuration_schema.json",
+	"extends": ["./node_modules/utilium/oxlint.json", "./node_modules/@zenfs/devel/oxlint.json"],
+	"overrides": [
+		{
+			"files": ["src/bin/*.ts"],
+			"rules": {
+				"typescript/only-throw-error": "off"
+			}
+		}
+	]
+}

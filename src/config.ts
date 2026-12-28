@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/only-throw-error */
+/* oxlint-disable typescript/only-throw-error */
 import type { Backend, OptionsOf } from '@zenfs/core';
 import fs, { CopyOnWrite, defaultContext, Fetch, InMemory, Port } from '@zenfs/core';
 import { WebAccess, WebStorage, IndexedDB } from '@zenfs/dom';
